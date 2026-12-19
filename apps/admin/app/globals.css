@@ -1,0 +1,10 @@
+@import "tailwindcss";
+body { background: #f6f7f9; color: #111827; }
+@utility btn { @apply inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition disabled:opacity-40; }
+@utility btn-dark { @apply inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition disabled:opacity-40 bg-gray-900 text-white hover:bg-gray-700; }
+@utility btn-line { @apply inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition disabled:opacity-40 border border-gray-300 bg-white hover:bg-gray-50; }
+@utility btn-danger { @apply inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition disabled:opacity-40 bg-rose-600 text-white hover:bg-rose-500; }
+@utility panel { @apply rounded-xl border border-gray-200 bg-white; }
+@utility field { @apply w-full rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm outline-none focus:border-gray-900; }
+@utility th { @apply px-3 py-2 text-start text-xs font-medium text-gray-500; }
+@utility td { @apply px-3 py-2 text-sm; }

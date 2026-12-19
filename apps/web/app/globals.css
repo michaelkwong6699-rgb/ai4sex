@@ -1,0 +1,28 @@
+@import "tailwindcss";
+
+:root { color-scheme: dark; }
+body { background: #0d0a12; color: #f3eef7; }
+
+@utility btn-base { @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 font-medium transition disabled:cursor-not-allowed disabled:opacity-40; }
+@utility btn-primary { @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 font-medium transition disabled:cursor-not-allowed disabled:opacity-40 bg-gradient-to-r from-rose-500 to-fuchsia-600 text-white hover:brightness-110; }
+@utility btn-ghost { @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 font-medium transition disabled:cursor-not-allowed disabled:opacity-40 border border-white/15 text-white/90 hover:bg-white/5; }
+@utility card { @apply rounded-2xl border border-white/10 bg-white/[0.04]; }
+@utility input { @apply w-full rounded-xl border border-white/15 bg-black/30 px-4 py-2.5 outline-none focus:border-rose-400; }
+
+/* 数字人动作动画(没有动作视频时使用) */
+@keyframes an-idle { 0%,100% { transform: scale(1) } 50% { transform: scale(1.015) translateY(-2px) } }
+@keyframes an-wave { 0%,100% { transform: rotate(0) } 25% { transform: rotate(-2.5deg) } 75% { transform: rotate(2.5deg) } }
+@keyframes an-nod { 0%,100% { transform: translateY(0) } 50% { transform: translateY(8px) } }
+@keyframes an-laugh { 0%,100% { transform: translate(0,0) } 20% { transform: translate(-3px,1px) } 40% { transform: translate(3px,-1px) } 60% { transform: translate(-2px,1px) } 80% { transform: translate(2px,0) } }
+@keyframes an-dance { 0%,100% { transform: translateY(0) rotate(0) } 25% { transform: translateY(-14px) rotate(-3deg) } 75% { transform: translateY(-14px) rotate(3deg) } }
+@keyframes an-heart { 0%,100% { transform: scale(1) } 50% { transform: scale(1.05) } }
+@keyframes an-sway { 0%,100% { transform: translateX(0) rotate(0) } 50% { transform: translateX(10px) rotate(1.5deg) } }
+.anim-idle { animation: an-idle 3.2s ease-in-out infinite } .anim-wave { animation: an-wave 1s ease-in-out infinite }
+.anim-nod { animation: an-nod .9s ease-in-out infinite } .anim-laugh { animation: an-laugh .5s linear infinite }
+.anim-dance { animation: an-dance .8s ease-in-out infinite } .anim-heart { animation: an-heart .9s ease-in-out infinite }
+.anim-sway { animation: an-sway 2.4s ease-in-out infinite }
+.anim-talk { animation: an-talk .32s ease-in-out infinite alternate; transform-origin: 50% 100% }
+@keyframes an-talk { from { transform: scale(1) } to { transform: scale(1.012, 1.022) } }
+@keyframes gift-pop { 0% { transform: scale(.2); opacity: 0 } 20% { transform: scale(1.3); opacity: 1 } 80% { transform: scale(1); opacity: 1 } 100% { transform: scale(1) translateY(-40px); opacity: 0 } }
+@keyframes gift-rain { 0% { transform: translateY(-20vh); opacity: 1 } 100% { transform: translateY(80vh); opacity: 0 } }
+.gift-pop { animation: gift-pop 2.6s ease-out forwards } .gift-rain { animation: gift-rain 2.6s linear forwards }

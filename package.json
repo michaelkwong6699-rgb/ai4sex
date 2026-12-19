@@ -1,0 +1,25 @@
+{
+  "name": "ai4sex",
+  "private": true,
+  "version": "0.1.0",
+  "license": "AGPL-3.0-only",
+  "packageManager": "pnpm@10.28.0",
+  "scripts": {
+    "dev": "pnpm -r --parallel run dev",
+    "dev:api": "pnpm --filter @ai4sex/api dev",
+    "dev:web": "pnpm --filter @ai4sex/web dev",
+    "dev:admin": "pnpm --filter @ai4sex/admin dev",
+    "dev:bot": "pnpm --filter @ai4sex/bot dev",
+    "seed": "pnpm --filter @ai4sex/core seed",
+    "db:generate": "pnpm --filter @ai4sex/core db:generate",
+    "test": "pnpm --filter @ai4sex/core test && pnpm --filter @ai4sex/api test && pnpm --dir apps/attune test",
+    "typecheck": "pnpm -r typecheck",
+    "build": "pnpm -r build",
+    "attune:sync": "node bridge/attune/sync.mjs",
+    "attune:apply": "node bridge/attune/apply.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/michaelkwong6699-rgb/ai4sex.git"
+  }
+}

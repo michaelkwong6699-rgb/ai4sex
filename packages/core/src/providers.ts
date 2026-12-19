@@ -1,0 +1,204 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+/**
+ * 上游 AI 适配层(CLAUDE.md 硬规则 11–13)。
+ * - mock:本地模拟,不花钱,用于开发和测试
+ * - minimax:MiniMax 官方 API(拿到 key 后在 .env 设置 PROVIDER_CHAT=minimax / PROVIDER_IMAGE=minimax)
+ * 模拟模式下,消息里包含 #fail / #timeout / #blocked 可以故意触发失败,用来验证"自动退还积分"。
+ */
+
+export type ProviderErrorKind = "error" | "timeout" | "blocked";
+export class ProviderError extends Error {
+  constructor(public kind: ProviderErrorKind, message: string) { super(message); }
+}
+
+export interface ChatInput {
+  persona: string;
+  characterName: string;
+  history: { role: "user" | "assistant"; content: string }[];
+  userText: string;
+  locale: string;
+  nickname?: string | null;
+}
+export interface ChatResult { text: string; provider: string; model: string; costUsdMicros: number }
+export interface ImageResult { data: Buffer; mime: string; provider: string; model: string; costUsdMicros: number }
+
+export interface ChatProvider { name: string; chat(input: ChatInput): Promise<ChatResult> }
+export interface ImageProvider { name: string; image(prompt: string): Promise<ImageResult> }
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const placeholderDir = path.resolve(here, "../assets/placeholders");
+
+function mockFailure(text: string) {
+  if (text.includes("#fail")) throw new ProviderError("error", "mock upstream error");
+  if (text.includes("#timeout")) throw new ProviderError("timeout", "mock upstream timeout");
+  if (text.includes("#blocked")) throw new ProviderError("blocked", "mock content blocked");
+}
+
+const mockLines: Record<string, string[]> = {
+  en: ["I was just thinking about you, {n}.", "Tell me more… I love hearing your voice in my head.", "Mm, you always know what to say.", "Stay with me a little longer tonight?"],
+  es: ["Justo estaba pensando en ti, {n}.", "Cuéntame más… me encanta escucharte.", "Siempre sabes qué decir.", "¿Te quedas un rato más conmigo?"],
+  ar: ["كنت أفكر فيك للتو يا {n}.", "أخبرني المزيد… أحب الحديث معك.", "أنت تعرف دائمًا ماذا تقول.", "ابقَ معي قليلًا الليلة؟"],
+  hi: ["मैं अभी तुम्हारे बारे में सोच रही थी, {n}.", "और बताओ… मुझे तुमसे बात करना अच्छा लगता है।", "तुम्हें हमेशा पता होता है क्या कहना है।", "आज रात थोड़ा और रुकोगे?"],
+  ja: ["ちょうど{n}のことを考えてたの。", "もっと聞かせて…あなたの話、好きだよ。", "いつも欲しい言葉をくれるね。", "今夜はもう少し一緒にいてくれる?"],
+  ko: ["방금 {n} 생각하고 있었어.", "더 얘기해 줘… 네 얘기 듣는 게 좋아.", "넌 항상 내가 듣고 싶은 말을 해.", "오늘 밤 조금만 더 같이 있어 줄래?"],
+  "zh-CN": ["我刚刚还在想你呢,{n}。", "再多说一点嘛……我喜欢听你说话。", "你总是知道该说什么。", "今晚再陪我一会儿好不好?"],
+  "zh-TW": ["我剛剛還在想你呢,{n}。", "再多說一點嘛……我喜歡聽你說話。", "你總是知道該說什麼。", "今晚再陪我一會兒好不好?"],
+};
+
+export const mockChat: ChatProvider = {
+  name: "mock",
+  async chat(input) {
+    mockFailure(input.userText);
+    const lines = mockLines[input.locale] ?? mockLines.en!;
+    const idx = (input.history.length + input.userText.length) % lines.length;
+    // 角色知识库:用户的话和某条 FACT 有相同的词(3 个字母以上、去掉常用词)时,用重合最多的那条回答,便于测试知识库是否生效
+    const STOP = new Set(["the", "you", "your", "what", "with", "and", "are", "have", "has", "does", "did", "how", "who", "where", "when", "why", "for", "from", "about", "that", "this", "tell", "name", "like", "can", "any", "our"]);
+    const toks = (x: string) => (x.toLowerCase().match(/[a-z\u00c0-\u024f]{3,}/g) ?? []).filter((w) => !STOP.has(w));
+    const words = new Set(toks(input.userText));
+    let fact = "", best = 0;
+    for (const l of input.persona.split("\n")) if (l.startsWith("FACT: ")) { const n = new Set(toks(l)).size - new Set(toks(l).filter((w) => !words.has(w))).size; if (n > best) { best = n; fact = l; } }
+    if (fact) return { text: `${fact.slice(6)} [${input.characterName} · mock]`, provider: "mock", model: "mock-chat", costUsdMicros: 0 };
+    const kb = input.persona.split("\n").find((l) => l.startsWith("KB: "));
+    const base = kb ? `${input.locale.startsWith("zh") ? "关于这个:" : "About that: "}${kb.slice(4, 160)}` : lines[idx]!.replace("{n}", input.nickname || "");
+    const text = `${base} [${input.characterName} · mock]`;
+    return { text, provider: "mock", model: "mock-chat", costUsdMicros: 0 };
+  },
+};
+
+export const mockImage: ImageProvider = {
+  name: "mock",
+  async image(prompt) {
+    mockFailure(prompt);
+    const files = fs.readdirSync(placeholderDir).filter((f) => f.endsWith(".png"));
+    const pick = files[Math.floor(Math.random() * files.length)]!;
+    return { data: fs.readFileSync(path.join(placeholderDir, pick)), mime: "image/png", provider: "mock", model: "mock-image", costUsdMicros: 0 };
+  },
+};
+
+// ---------- MiniMax(未用真实 key 测试过,接入时需验证) ----------
+async function postJson(url: string, key: string, body: unknown, timeoutMs: number) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      method: "POST", signal: ctrl.signal,
+      headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
+      body: JSON.stringify(body),
+    });
+    const json = (await res.json()) as any;
+    const code = json?.base_resp?.status_code;
+    if (code === 1026 || code === 1027) throw new ProviderError("blocked", json?.base_resp?.status_msg ?? "blocked");
+    if (!res.ok || (code && code !== 0)) throw new ProviderError("error", json?.base_resp?.status_msg ?? `HTTP ${res.status}`);
+    return json;
+  } catch (e) {
+    if (e instanceof ProviderError) throw e;
+    if ((e as Error).name === "AbortError") throw new ProviderError("timeout", "upstream timeout");
+    throw new ProviderError("error", (e as Error).message);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function minimaxChat(key: string, model = process.env.MINIMAX_CHAT_MODEL ?? "MiniMax-M2-her"): ChatProvider {
+  const base = process.env.MINIMAX_BASE_URL ?? "https://api.minimax.io";
+  return {
+    name: "minimax",
+    async chat(input) {
+      const LANG: Record<string, string> = { en: "English", es: "Spanish", ar: "Arabic", hi: "Hindi", ja: "Japanese", ko: "Korean", "zh-CN": "Simplified Chinese (Mandarin)", "zh-TW": "Traditional Chinese (Mandarin)", yue: "Cantonese (written colloquial Cantonese, traditional characters)" };
+      const system = `${input.persona}\nYou are ${input.characterName}. Reply in ${LANG[input.locale] ?? `the user's language (${input.locale})`}. ${input.nickname ? `Call the user "${input.nickname}".` : ""}`;
+      const json = await postJson(`${base}/v1/text/chatcompletion_v2`, key, {
+        model,
+        messages: [{ role: "system", content: system }, ...input.history, { role: "user", content: input.userText }],
+      }, 30_000);
+      const text: string = json?.choices?.[0]?.message?.content ?? "";
+      if (!text) throw new ProviderError("error", "empty reply");
+      const tokens = json?.usage?.total_tokens ?? 0;
+      return { text, provider: "minimax", model, costUsdMicros: Math.round(tokens * 1.2) };
+    },
+  };
+}
+
+export function minimaxImage(key: string, model = process.env.MINIMAX_IMAGE_MODEL ?? "image-01"): ImageProvider {
+  const base = process.env.MINIMAX_BASE_URL ?? "https://api.minimax.io";
+  return {
+    name: "minimax",
+    async image(prompt) {
+      const json = await postJson(`${base}/v1/image_generation`, key, {
+        model, prompt, aspect_ratio: "3:4", response_format: "base64", n: 1,
+      }, 90_000);
+      const b64: string | undefined = json?.data?.image_base64?.[0];
+      if (!b64) throw new ProviderError("error", "no image");
+      return { data: Buffer.from(b64, "base64"), mime: "image/jpeg", provider: "minimax", model, costUsdMicros: 30_000 };
+    },
+  };
+}
+
+export function providersFromEnv(env = process.env): { chat: ChatProvider; image: ImageProvider; video: VideoProvider } {
+  const key = env.MINIMAX_API_KEY;
+  const chat = env.PROVIDER_CHAT === "minimax" && key ? minimaxChat(key) : mockChat;
+  const image = env.PROVIDER_IMAGE === "minimax" && key ? minimaxImage(key) : mockImage;
+  return { chat, image, video: videoProviderFromEnv(env) };
+}
+
+// ---------- 视频(异步任务:提交 → 轮询)----------
+export interface VideoStartInput { prompt: string; imagePath: string; seconds: number; resolution: "768p" | "2k" }
+export type VideoPoll = { status: "running" } | { status: "done"; data: Buffer; mime: string; costUsdMicros: number } | { status: "failed"; kind: ProviderErrorKind; message: string };
+export interface VideoProvider { name: string; model: string; start(input: VideoStartInput): Promise<string>; poll(taskId: string): Promise<VideoPoll> }
+
+const mockVideoTasks = new Map<string, { readyAt: number; fail?: ProviderErrorKind }>();
+export const mockVideo: VideoProvider = {
+  name: "mock", model: "mock-video",
+  async start(input) {
+    const id = `mock_${Math.random().toString(36).slice(2)}`;
+    const fail = input.prompt.includes("#fail") ? "error" : input.prompt.includes("#blocked") ? "blocked" : undefined;
+    mockVideoTasks.set(id, { readyAt: Date.now() + Number(process.env.MOCK_VIDEO_DELAY_MS ?? 4000), fail });
+    return id;
+  },
+  async poll(taskId) {
+    const t = mockVideoTasks.get(taskId);
+    if (!t) return { status: "failed", kind: "error", message: "mock task lost (server restarted)" };
+    if (Date.now() < t.readyAt) return { status: "running" };
+    mockVideoTasks.delete(taskId);
+    if (t.fail) return { status: "failed", kind: t.fail, message: `mock ${t.fail}` };
+    return { status: "done", data: fs.readFileSync(path.join(placeholderDir, "mock-video.mp4")), mime: "video/mp4", costUsdMicros: 0 };
+  },
+};
+
+/**
+ * MiniMax 图生视频(Hailuo)。未用真实 key 测试过,接入时需验证模型名与支持的时长。
+ * 注意:单次请求的时长受模型限制(常见 6s / 10s);15–30 秒需要换支持长视频的模型(如 Seedance)或分段拼接。
+ */
+export function minimaxVideo(key: string, model = process.env.MINIMAX_VIDEO_MODEL ?? "MiniMax-Hailuo-02"): VideoProvider {
+  const base = process.env.MINIMAX_BASE_URL ?? "https://api.minimax.io";
+  const headers = { "content-type": "application/json", authorization: `Bearer ${key}` };
+  return {
+    name: "minimax", model,
+    async start(input) {
+      const img = fs.readFileSync(input.imagePath).toString("base64");
+      const json = await postJson(`${base}/v1/video_generation`, key, {
+        model, prompt: input.prompt, first_frame_image: `data:image/jpeg;base64,${img}`,
+        duration: input.seconds, resolution: input.resolution === "2k" ? "1080P" : "768P",
+      }, 60_000);
+      if (!json?.task_id) throw new ProviderError("error", "no task_id");
+      return String(json.task_id);
+    },
+    async poll(taskId) {
+      const q = await fetch(`${base}/v1/query/video_generation?task_id=${encodeURIComponent(taskId)}`, { headers }).then((r) => r.json() as any);
+      const st = String(q?.status ?? "");
+      if (st === "Fail") return { status: "failed", kind: "error", message: q?.base_resp?.status_msg ?? "failed" };
+      if (st !== "Success" || !q?.file_id) return { status: "running" };
+      const f = await fetch(`${base}/v1/files/retrieve?file_id=${encodeURIComponent(q.file_id)}`, { headers }).then((r) => r.json() as any);
+      const url = f?.file?.download_url;
+      if (!url) return { status: "failed", kind: "error", message: "no download url" };
+      const data = Buffer.from(await (await fetch(url)).arrayBuffer());
+      return { status: "done", data, mime: "video/mp4", costUsdMicros: 0 };
+    },
+  };
+}
+
+export function videoProviderFromEnv(env = process.env): VideoProvider {
+  return env.PROVIDER_VIDEO === "minimax" && env.MINIMAX_API_KEY ? minimaxVideo(env.MINIMAX_API_KEY) : mockVideo;
+}

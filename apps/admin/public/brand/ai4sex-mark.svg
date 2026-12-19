@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="512" height="512"><defs>
+<linearGradient id="isexu" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff4f9a"/><stop offset=".55" stop-color="#d12bd8"/><stop offset="1" stop-color="#7b3cff"/></linearGradient>
+<linearGradient id="isexl" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff2e7a"/><stop offset="1" stop-color="#8f2cf5"/></linearGradient>
+<linearGradient id="isexw" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ff4f9a"/><stop offset=".5" stop-color="#d12bd8"/><stop offset="1" stop-color="#7b3cff"/></linearGradient>
+<radialGradient id="isexbg" cx=".35" cy=".25" r="1"><stop offset="0" stop-color="#2a0f24"/><stop offset="1" stop-color="#0d0610"/></radialGradient>
+</defs><g transform="translate(14 22) scale(.86)"><path d="M30 101 C52 104 76 98 100 106 C124 98 148 104 170 101 C150 108 126 106 100 113 C74 106 50 108 30 101 Z" fill="#1a0714"/>
+<path d="M26 100 C42 82 58 58 80 55 C91 54 96 63 100 70 C104 63 109 54 120 55 C142 58 158 82 174 100 C152 104 126 96 100 104 C74 96 48 104 26 100 Z" fill="url(#isexu)"/>
+<path d="M30 104 C52 110 76 104 100 112 C124 104 148 110 170 104 C160 142 130 160 100 160 C70 160 40 142 30 104 Z" fill="url(#isexl)"/>
+<ellipse cx="88" cy="134" rx="24" ry="7" transform="rotate(-6 88 134)" fill="#fff" opacity=".26"/>
+<ellipse cx="78" cy="72" rx="10" ry="4" transform="rotate(-22 78 72)" fill="#fff" opacity=".32"/>
+<ellipse cx="124" cy="69" rx="7" ry="3" transform="rotate(18 124 69)" fill="#fff" opacity=".22"/>
+<path d="M162 30 C164 44 166 46 180 48 C166 50 164 52 162 66 C160 52 158 50 144 48 C158 46 160 44 162 30 Z" fill="#ffe3f1"/>
+<path d="M182 70 C183 76 184 77 190 78 C184 79 183 80 182 86 C181 80 180 79 174 78 C180 77 181 76 182 70 Z" fill="#ffc2e0" opacity=".85"/></g></svg>

@@ -1,0 +1,32 @@
+{
+  "name": "attune",
+  "version": "0.1.0",
+  "license": "AGPL-3.0-only",
+  "description": "AI digital-human live streaming & customer-service platform (MVP)",
+  "scripts": {
+    "start": "node --no-warnings server/index.js",
+    "build": "vite build web",
+    "dev": "vite build web --logLevel warn && AI4SEX_BRIDGE_URL=${AI4SEX_BRIDGE_URL:-http://localhost:4000} AI4SEX_WEB_URL=${AI4SEX_WEB_URL:-http://localhost:3000} ATTUNE_PORT=${ATTUNE_PORT:-3100} DATA_DIR=${ATTUNE_DATA_DIR:-$(cd ../.. && pwd)/data/attune} node --no-warnings --env-file-if-exists=../../.env --watch server/index.js",
+    "dev:standalone": "node --no-warnings --watch server/index.js",
+    "start:ai4sex": "node --no-warnings server/index.js",
+    "test": "node --no-warnings --test tests/*.test.js"
+  },
+  "dependencies": {
+    "express": "^5.3.0",
+    "mammoth": "^1.13.0",
+    "multer": "^2.5.0",
+    "pdfjs-dist": "^4.10.38",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-router-dom": "^7.18.6",
+    "ws": "^8.23.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^6.3.0",
+    "vite": "^8.3.8"
+  },
+  "private": true,
+  "engines": {
+    "node": ">=22.5"
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "name": "@ai4sex/bot",
+  "version": "0.1.0",
+  "license": "AGPL-3.0-only",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/bot.ts"
+  },
+  "scripts": {
+    "dev": "echo 'Bot 默认随 API 一起启动(设置 TELEGRAM_BOT_TOKEN 即可);单独运行用 pnpm start(需 DATABASE_URL)'",
+    "start": "tsx --env-file-if-exists=../../.env src/standalone.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@ai4sex/core": "workspace:*",
+    "drizzle-orm": "0.45.4",
+    "grammy": "^1.46.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  }
+}
