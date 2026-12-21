@@ -93,6 +93,7 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const [invited, setInvited] = useState<string | null>(null);
+  const [demoCode, setDemoCode] = useState<string | null>(null);
 
   useEffect(() => {
     setInvited(sessionStorage.getItem("invitee_bonus"));
@@ -143,10 +144,10 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
     if (needToken()) return;
     setBusy(true);
     try {
-      const r = await api<{ email: string; resendInSeconds: number }>("/api/auth/register/start", {
+      const r = await api<{ email: string; resendInSeconds: number; demoCode?: string }>("/api/auth/register/start", {
         body: { email, password, passwordConfirm: password2, inviteCode: invite.trim() || undefined, displayName: name || undefined, locale, captchaToken: token ?? undefined },
       });
-      setSentTo(r.email); setWait(r.resendInSeconds); setStep("code"); setCode("");
+      setSentTo(r.email); setWait(r.resendInSeconds); setStep("code"); setCode(r.demoCode ?? ""); setDemoCode(r.demoCode ?? null);
     } catch (e) { showError(e); } finally { setBusy(false); used(); }
   }
 
@@ -175,6 +176,7 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
       <h1 className="text-xl font-semibold">{t("register_title")}</h1>
       <p className="text-sm text-white/80" data-testid="code-sent">📩 {at("code_sent", { email: sentTo, m: auth?.codeTtlMinutes ?? 10 })}</p>
       <p className="text-xs text-white/50">{at("code_spam")}</p>
+      {demoCode && <DemoCodeNote code={demoCode} />}
       <input className="input text-center font-mono text-2xl tracking-[0.5em] placeholder:font-sans placeholder:text-base placeholder:tracking-normal" inputMode="numeric" autoComplete="one-time-code" maxLength={6} required pattern="\d{6}"
         placeholder={at("code_ph")} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))} data-testid="code" autoFocus />
       {errBox}
@@ -266,6 +268,7 @@ export function ResetForm() {
   const [wait, setWait] = useState(0);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
+  const [demoCode, setDemoCode] = useState<string | null>(null);
   useEffect(() => { if (wait <= 0) return; const id = setTimeout(() => setWait((w) => w - 1), 1000); return () => clearTimeout(id); }, [wait]);
   const showError = (e: unknown) => {
     const c = e instanceof ApiError ? e.code : "ERROR";
@@ -277,8 +280,8 @@ export function ResetForm() {
     if (captchaOn && auth?.captcha.provider !== "missing" && !token) { setErr(at("captcha_hint")); return; }
     setBusy(true);
     try {
-      const r = await api<{ email: string; resendInSeconds: number }>("/api/auth/reset/start", { body: { email, locale, captchaToken: token ?? undefined } });
-      setSentTo(r.email); setWait(r.resendInSeconds); setStep("code");
+      const r = await api<{ email: string; resendInSeconds: number; demoCode?: string }>("/api/auth/reset/start", { body: { email, locale, captchaToken: token ?? undefined } });
+      setSentTo(r.email); setWait(r.resendInSeconds); setStep("code"); if (r.demoCode) setCode(r.demoCode); setDemoCode(r.demoCode ?? null);
     } catch (e) { showError(e); } finally {
       setBusy(false);
       if (auth?.captcha.provider === "turnstile") { setToken(null); setResetKey((k) => k + 1); }
@@ -314,6 +317,7 @@ export function ResetForm() {
       <h1 className="text-xl font-semibold">{at("reset_title")}</h1>
       <p className="text-sm text-white/80" data-testid="reset-sent">📩 {at("reset_sent", { email: sentTo, m: auth?.codeTtlMinutes ?? 10 })}</p>
       <p className="text-xs text-white/50">{at("code_spam")}</p>
+      {demoCode && <DemoCodeNote code={demoCode} />}
       <input className="input text-center font-mono text-2xl tracking-[0.5em] placeholder:font-sans placeholder:text-base placeholder:tracking-normal" inputMode="numeric" autoComplete="one-time-code" maxLength={6} required
         placeholder={at("code_ph")} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))} data-testid="code" />
       <div className="relative">
@@ -332,5 +336,14 @@ export function ResetForm() {
         <button type="button" className="text-rose-300 disabled:text-white/40" disabled={wait > 0 || busy} onClick={() => send()} data-testid="resend">{wait > 0 ? at("resend_in", { s: wait }) : at("resend")}</button>
       </div>
     </form>
+  );
+}
+
+/** 演示站:验证码不发邮件,直接显示在这里(只有服务器开了演示模式才会出现) */
+function DemoCodeNote({ code }: { code: string }) {
+  return (
+    <p className="rounded-lg bg-amber-500/15 p-2 text-sm text-amber-200" data-testid="demo-code">
+      演示站 Demo:验证码 <span className="font-mono font-semibold">{code}</span>(已自动填入 / filled in for you)
+    </p>
   );
 }

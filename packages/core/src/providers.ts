@@ -29,7 +29,7 @@ export interface ChatProvider { name: string; chat(input: ChatInput): Promise<Ch
 export interface ImageProvider { name: string; image(prompt: string): Promise<ImageResult> }
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const placeholderDir = path.resolve(here, "../assets/placeholders");
+const placeholderDir = () => process.env.PLACEHOLDER_DIR ?? path.resolve(here, "../assets/placeholders");
 
 function mockFailure(text: string) {
   if (text.includes("#fail")) throw new ProviderError("error", "mock upstream error");
@@ -72,9 +72,9 @@ export const mockImage: ImageProvider = {
   name: "mock",
   async image(prompt) {
     mockFailure(prompt);
-    const files = fs.readdirSync(placeholderDir).filter((f) => f.endsWith(".png"));
+    const files = fs.readdirSync(placeholderDir()).filter((f) => f.endsWith(".png"));
     const pick = files[Math.floor(Math.random() * files.length)]!;
-    return { data: fs.readFileSync(path.join(placeholderDir, pick)), mime: "image/png", provider: "mock", model: "mock-image", costUsdMicros: 0 };
+    return { data: fs.readFileSync(path.join(placeholderDir(), pick)), mime: "image/png", provider: "mock", model: "mock-image", costUsdMicros: 0 };
   },
 };
 
@@ -163,7 +163,7 @@ export const mockVideo: VideoProvider = {
     if (Date.now() < t.readyAt) return { status: "running" };
     mockVideoTasks.delete(taskId);
     if (t.fail) return { status: "failed", kind: t.fail, message: `mock ${t.fail}` };
-    return { status: "done", data: fs.readFileSync(path.join(placeholderDir, "mock-video.mp4")), mime: "video/mp4", costUsdMicros: 0 };
+    return { status: "done", data: fs.readFileSync(path.join(placeholderDir(), "mock-video.mp4")), mime: "video/mp4", costUsdMicros: 0 };
   },
 };
 

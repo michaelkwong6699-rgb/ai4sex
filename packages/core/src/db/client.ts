@@ -11,7 +11,8 @@ import * as schema from "./schema.js";
 
 export type DB = NodePgDatabase<typeof schema>;
 
-const migrationsFolder = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../drizzle");
+// MIGRATIONS_DIR:打包成单文件部署时(例如 Vercel)指定迁移文件夹位置
+const migrationsDir = () => process.env.MIGRATIONS_DIR ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../drizzle");
 
 /**
  * 连接数据库:
@@ -22,9 +23,9 @@ const migrationsFolder = path.resolve(path.dirname(fileURLToPath(import.meta.url
 export async function connectDb(opts: { url?: string; pgliteDir?: string } = {}): Promise<{ db: DB; close: () => Promise<void> }> {
   const url = opts.url ?? process.env.DATABASE_URL;
   if (url) {
-    const pool = new pg.Pool({ connectionString: url, max: 10 });
+    const pool = new pg.Pool({ connectionString: url, max: Number(process.env.DB_POOL_MAX ?? 10) });
     const db = drizzlePg(pool, { schema });
-    await migratePg(db, { migrationsFolder });
+    await migratePg(db, { migrationsFolder: migrationsDir() });
     return { db, close: () => pool.end() };
   }
   const dir = opts.pgliteDir ?? process.env.PGLITE_DIR ?? path.resolve(process.cwd(), "../../data/pglite");
@@ -36,7 +37,7 @@ export async function connectDb(opts: { url?: string; pgliteDir?: string } = {})
     client = new PGlite(dir);
   }
   const db = drizzlePglite(client, { schema });
-  await migratePglite(db, { migrationsFolder });
+  await migratePglite(db, { migrationsFolder: migrationsDir() });
   return { db: db as unknown as DB, close: () => client.close() };
 }
 

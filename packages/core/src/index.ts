@@ -15,3 +15,4 @@ export { seed } from "./seed.js";
 
 export * from "./media-router.js";
 export * from "./auth-providers.js";
+export * from "./media-store.js";

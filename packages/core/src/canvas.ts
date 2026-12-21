@@ -39,6 +39,8 @@ type Opt = typeof canvasOptions.$inferSelect;
 export function createCanvas(db: DB, ledger: Ledger, settings: Settings, deps: {
   image: ImageProvider; video: VideoProvider; saveMedia: (data: Buffer, mime: string) => Promise<{ url: string; file: string }>;
   mediaDir: string; onConsumed?: (userId: string) => Promise<unknown>;
+  /** 本地没有这个文件时从远程存储取回(Vercel 多实例) */
+  hydrate?: (file: string) => Promise<boolean>;
 }) {
   const cfg = () => settings.get("canvas");
 
@@ -240,7 +242,7 @@ export function createCanvas(db: DB, ledger: Ledger, settings: Settings, deps: {
         try {
           const [src] = await db.select().from(canvasCreations).where(eq(canvasCreations.id, job.parentId!));
           const imagePath = path.join(deps.mediaDir, path.basename(src?.mediaUrl ?? ""));
-          if (!src?.mediaUrl || !fs.existsSync(imagePath)) throw new ProviderError("error", "source image missing");
+          if (!src?.mediaUrl || !(deps.hydrate ? await deps.hydrate(imagePath) : fs.existsSync(imagePath))) throw new ProviderError("error", "source image missing");
           const taskId = await deps.video.start({ prompt: job.prompt, imagePath, seconds: job.seconds!, resolution: (job.resolution as "768p" | "2k") ?? "768p" });
           await db.update(canvasCreations).set({ providerTaskId: taskId }).where(eq(canvasCreations.id, job.id));
         } catch (e) {

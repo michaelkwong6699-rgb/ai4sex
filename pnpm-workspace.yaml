@@ -5,3 +5,4 @@ onlyBuiltDependencies:
   - esbuild
   - sharp
   - unrs-resolver
+  - ffmpeg-static

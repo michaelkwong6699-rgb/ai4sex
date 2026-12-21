@@ -17,6 +17,7 @@ import { createCanvas } from "./canvas.js";
 import { createAttune } from "./attune.js";
 import { createRenderer } from "./attune-render.js";
 import { createAttuneBridge } from "./attune-bridge.js";
+import { mediaStoreFromEnv, type MediaStore } from "./media-store.js";
 import { mockAvatarVideo, mockTts, type AvatarVideoProvider, type TtsProvider } from "./media-providers.js";
 import { mockVideo, type VideoProvider } from "./providers.js";
 import { ProviderError, type ChatProvider, type ImageProvider } from "./providers.js";
@@ -49,6 +50,8 @@ export interface CoreDeps {
   video?: VideoProvider;
   payments: PaymentProvider;
   mediaDir: string;
+  /** 远程媒体副本(Vercel Blob);不传时读环境变量 */
+  mediaStore?: MediaStore;
   mediaBaseUrl: string; // 例如 /media
   tts?: TtsProvider;
   avatar?: AvatarVideoProvider;
@@ -68,9 +71,11 @@ export function createCore(deps: CoreDeps) {
   const ledger = createLedger(db);
   const settings = createSettings(db);
   const affiliate = createAffiliate(db, ledger, settings);
+  const mediaStore: MediaStore = deps.mediaStore ?? mediaStoreFromEnv();
   const canvas = createCanvas(db, ledger, settings, {
     image: deps.image, video: deps.video ?? mockVideo, mediaDir: deps.mediaDir,
     saveMedia: (data, mime) => saveMedia(data, mime), onConsumed: (uid) => affiliate.releaseForBuyer(uid),
+    hydrate: (file) => mediaStore.hydrate(file),
   });
   /** /media/… 或 /static/… → 本地文件路径(防目录穿越) */
   const resolveLocal = (url: string) => {
@@ -95,6 +100,7 @@ export function createCore(deps: CoreDeps) {
     const name = `${crypto.randomUUID()}.${ext}`;
     const file = path.join(deps.mediaDir, name);
     fs.writeFileSync(file, data);
+    await mediaStore.upload(name, data, mime);
     return { url: `${deps.mediaBaseUrl}/${name}`, file };
   }
 
@@ -487,7 +493,7 @@ export function createCore(deps: CoreDeps) {
       for (const url of [r.mediaUrl, (r.meta as any)?.audioUrl]) {
         if (typeof url !== "string" || !url) continue;
         const p = resolveLocal(url);
-        if (p && path.resolve(p).startsWith(media + path.sep)) fs.promises.unlink(p).catch(() => {});
+        if (p && path.resolve(p).startsWith(media + path.sep)) { fs.promises.unlink(p).catch(() => {}); mediaStore.remove(path.basename(p)).catch(() => {}); }
       }
     }
     return rows.length;
@@ -586,9 +592,9 @@ export function createCore(deps: CoreDeps) {
     return { u, c };
   };
   /** 角色头像 → 本地文件(照片和视频的参考图,保证是同一张脸) */
-  function refImageOf(c: typeof characters.$inferSelect) {
+  async function refImageOf(c: typeof characters.$inferSelect) {
     const p = resolveLocal(c.avatarUrl);
-    if (!p || !fs.existsSync(p)) return null;
+    if (!p || !(await mediaStore.hydrate(p))) return null;
     return { path: p, mime: p.endsWith(".png") ? "image/png" : p.endsWith(".webp") ? "image/webp" : "image/jpeg" };
   }
   const voiceOf = (c: typeof characters.$inferSelect) => c.voiceId || (/\b(male|man)\b/i.test(c.persona) && !/\bwoman\b|female/i.test(c.persona) ? "Deep_Voice_Man" : "Sweet_Girl_2");
@@ -816,7 +822,7 @@ export function createCore(deps: CoreDeps) {
       const conv = await ensureConversation(u.id, c.id);
       const extra = (input.prompt ?? "").trim().slice(0, 300);
       const prompt = `${c.imagePrompt || `${c.name}, portrait photo`}${extra ? `. ${extra}` : ""}. Same person as the reference photo, consistent face. Adult (18+). Photorealistic.`;
-      const ref = refImageOf(c);
+      const ref = await refImageOf(c);
       const result = await runPaid({
         userId: u.id, requestId: input.requestId, feature: `photo_${model.key}`, price,
         work: async () => {
@@ -852,7 +858,7 @@ export function createCore(deps: CoreDeps) {
       const tier = await canvas.userTier(u.id);
       if (input.seconds > tier.maxSeconds) throw new AppError("DURATION_LOCKED", 403, { maxSeconds: tier.maxSeconds, next: tier.next });
       if (input.seconds > model.maxSeconds) throw new AppError("DURATION_NOT_SUPPORTED", 400, { maxSeconds: model.maxSeconds });
-      if (!refImageOf(c)) throw new AppError("NO_REFERENCE_IMAGE", 400);
+      if (!(await refImageOf(c))) throw new AppError("NO_REFERENCE_IMAGE", 400);
       const conv = await ensureConversation(u.id, c.id);
       const [dup] = await db.select().from(messages).where(and(eq(messages.conversationId, conv.id), sql`${messages.meta}->>'requestId' = ${input.requestId}`));
       if (dup) return { message: dup, balance: await ledger.balance(u.id), price: dup.creditsCost };
@@ -911,7 +917,7 @@ export function createCore(deps: CoreDeps) {
         const meta = row.m.meta as Record<string, any>;
         const model = modelOf(meta.model);
         const c = await chars.byId(String(meta.characterId));
-        const ref = c ? refImageOf(c) : null;
+        const ref = c ? await refImageOf(c) : null;
         if (!model || !c || !ref) { await fail(row, "error", "model or character unavailable"); continue; }
         const prompt = `${c.imagePrompt || `${c.name}, portrait`}. ${meta.prompt || "She/he looks at the camera, smiles warmly, natural subtle movement, gentle camera push-in"}. Same person as the first frame. Adult (18+).`;
         try {

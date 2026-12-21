@@ -5,6 +5,7 @@ import crypto from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { ProviderError, mockVideo, type ImageProvider, type ImageResult, type VideoPoll } from "./providers.js";
+import { probeDurationSec } from "./media-providers.js";
 
 const run = promisify(execFile);
 
@@ -122,8 +123,7 @@ async function probeSeconds(audio: Buffer, mime: string) {
   const f = path.join(os.tmpdir(), `ai4sex-stt-${crypto.randomUUID()}.${ext}`);
   fs.writeFileSync(f, audio);
   try {
-    const { stdout } = await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", f]);
-    const n = Number(stdout.trim());
+    const n = await probeDurationSec(f);
     return Number.isFinite(n) ? n : 0;
   } catch { return 0; } finally { fs.rmSync(f, { force: true }); }
 }

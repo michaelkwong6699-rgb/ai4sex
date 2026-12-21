@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.5.17",
+    "@vercel/blob": "^3.0.1",
     "drizzle-orm": "0.45.4",
     "otpauth": "^9.6.0",
     "pg": "^8.23.1",

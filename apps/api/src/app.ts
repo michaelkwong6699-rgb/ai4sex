@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import fs from "node:fs";
 import path from "node:path";
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import cookie from "@fastify/cookie";
@@ -32,6 +33,12 @@ export interface ApiConfig {
   captcha?: Captcha;
   /** Google 登录(OAuth 客户端);没配置时开发环境用模拟 Google 页面 */
   google?: { clientId: string; clientSecret: string };
+  /** 演示模式(给顾客看的 demo):正式环境的安全设置照旧,但允许模拟支付、模拟人机验证,注册 / 重设密码的验证码直接显示在页面上 */
+  demo?: boolean;
+  /** 部署在 Vercel:真实 IP 和国家取 Vercel 提供的请求头(x-real-ip、x-vercel-ip-country),不信任 cf-* 头 */
+  behindVercel?: boolean;
+  /** 本地没有的 /media 文件 → 远程副本地址(Vercel Blob) */
+  mediaRemoteUrl?: (name: string) => string | null;
 }
 
 // ---------- 简单签名 token(httpOnly cookie) ----------
@@ -64,23 +71,35 @@ export async function buildApp(core: Core, cfg: ApiConfig) {
   const rateKey = (req: FastifyRequest) => {
     const sid = /(?:^|;\s*)a?sid=([^;]{16,})/.exec(req.headers.cookie ?? "")?.[1];
     if (sid) return "s:" + crypto.createHash("sha256").update(sid).digest("hex").slice(0, 24);
-    const cf = req.headers["cf-connecting-ip"];
+    const cf = cfg.behindVercel ? undefined : req.headers["cf-connecting-ip"];
     return "ip:" + (typeof cf === "string" && cf ? cf : req.ip);
   };
   await app.register(rateLimit, { max: 300, timeWindow: "1 minute", keyGenerator: rateKey, allowList: (req) => req.url.startsWith("/internal/attune/") && !!cfg.attune && safeEqual(String(req.headers["x-attune-bridge"] ?? ""), cfg.attune.secret) });
-  await app.register(fastifyStatic, { root: cfg.mediaDir, prefix: "/media/", decorateReply: false });
+  if (cfg.mediaRemoteUrl) {
+    // 无固定硬盘的平台:本函数实例上有文件就直接发,没有就跳转到远程副本
+    await app.register(fastifyStatic, { root: cfg.mediaDir, prefix: "/media/", decorateReply: true, serve: false });
+    app.get<{ Params: { name: string } }>("/media/:name", async (req, reply) => {
+      const name = path.basename(req.params.name);
+      if (fs.existsSync(path.join(cfg.mediaDir, name))) return reply.sendFile(name, cfg.mediaDir);
+      const url = cfg.mediaRemoteUrl!(name);
+      if (!url) return reply.code(404).send({ error: "NOT_FOUND" });
+      return reply.header("cache-control", "public, max-age=3600").redirect(url, 302);
+    });
+  } else {
+    await app.register(fastifyStatic, { root: cfg.mediaDir, prefix: "/media/", decorateReply: false });
+  }
   await app.register(fastifyStatic, { root: cfg.staticDir, prefix: "/static/", decorateReply: false });
 
   // 真实用户 IP:优先 Cloudflare 提供的 cf-connecting-ip(源站只允许 Cloudflare 访问时不可伪造)
   app.addHook("onRequest", async (req) => {
-    const cf = req.headers["cf-connecting-ip"];
-    if (typeof cf === "string" && cf) Object.defineProperty(req, "ip", { value: cf, configurable: true });
+    const real = cfg.behindVercel ? req.headers["x-real-ip"] : req.headers["cf-connecting-ip"];
+    if (typeof real === "string" && real) Object.defineProperty(req, "ip", { value: real, configurable: true });
   });
 
   const cookieOpts = { path: "/", httpOnly: true, sameSite: "lax" as const, secure: cfg.production };
 
   const countryOf = (req: FastifyRequest) => {
-    const h = (req.headers["cf-ipcountry"] as string) || (!cfg.production ? (req.headers["x-debug-country"] as string) : undefined) || cfg.defaultCountry;
+    const h = (req.headers[cfg.behindVercel ? "x-vercel-ip-country" : "cf-ipcountry"] as string) || (!cfg.production ? (req.headers["x-debug-country"] as string) : undefined) || cfg.defaultCountry;
     return h ? h.toUpperCase().slice(0, 2) : null;
   };
 
@@ -142,7 +161,7 @@ export async function buildApp(core: Core, cfg: ApiConfig) {
     telegramBot: cfg.telegramBotUsername?.() ?? null,
     auth: await (async () => {
       const a = await core.settings.get("auth");
-      const c = cfg.captcha ?? (cfg.production ? missingCaptcha : mockCaptcha);
+      const c = cfg.captcha ?? (cfg.production && !cfg.demo ? missingCaptcha : mockCaptcha);
       return {
         google: a.googleEnabled && (!!(cfg.google?.clientId && cfg.google.clientSecret) || !cfg.production),
         email: a.emailEnabled,
@@ -164,7 +183,7 @@ export async function buildApp(core: Core, cfg: ApiConfig) {
   });
 
   // ---------- 登录与注册 ----------
-  const captcha = cfg.captcha ?? (cfg.production ? missingCaptcha : mockCaptcha);
+  const captcha = cfg.captcha ?? (cfg.production && !cfg.demo ? missingCaptcha : mockCaptcha);
   const googleLive = !!(cfg.google?.clientId && cfg.google.clientSecret);
   const googleMock = !googleLive && !cfg.production; // 开发 / 测试:没配置 Google 时用模拟页面
   const webBase = (cfg.webUrl ?? "http://localhost:3000").replace(/\/$/, "");
@@ -173,6 +192,13 @@ export async function buildApp(core: Core, cfg: ApiConfig) {
     const a = await core.settings.get("auth");
     if (!(kind === "register" ? a.captchaOnRegister : kind === "reset" ? a.captchaOnReset : a.captchaOnLogin)) return;
     if (!(await captcha.verify(token, req.ip))) throw new AppError("CAPTCHA_FAILED", 400);
+  };
+  /** 演示模式:邮件不真发,把刚生成的 6 位验证码直接给页面显示(只在 demo 且使用模拟邮件时) */
+  const demoCodeFor = (email: string) => {
+    if (!cfg.demo || !core.mailer.outbox) return undefined;
+    const to = String(email ?? "").trim().toLowerCase();
+    const m = [...core.mailer.outbox].reverse().find((x) => x.to.toLowerCase() === to);
+    return m ? /\b(\d{6})\b/.exec(`${m.subject ?? ""} ${m.text ?? ""}`)?.[1] : undefined;
   };
   const safeNext = (n: unknown) => (typeof n === "string" && n.startsWith("/") && !n.startsWith("//") ? n.slice(0, 500) : "/");
 
@@ -184,7 +210,8 @@ export async function buildApp(core: Core, cfg: ApiConfig) {
       captchaToken: z.string().max(4096).optional(),
     }).parse(req.body);
     await needCaptcha(req, body.captchaToken, "register");
-    return core.signup.start({ ...body, refCookie: req.cookies.ref ?? null, country: countryOf(req), ageConfirmed: await ageOk(req), ip: req.ip });
+    const r = await core.signup.start({ ...body, refCookie: req.cookies.ref ?? null, country: countryOf(req), ageConfirmed: await ageOk(req), ip: req.ip });
+    return { ...r, demoCode: demoCodeFor(r.email) };
   });
 
   // 第二步:填邮箱验证码 → 建号、自动登录(推广关系在这一步生效)
@@ -200,7 +227,8 @@ export async function buildApp(core: Core, cfg: ApiConfig) {
   app.post("/api/auth/reset/start", { config: { rateLimit: { max: 5, timeWindow: "1 minute" } } }, async (req) => {
     const body = z.object({ email: z.string().max(200), locale: z.string().optional(), captchaToken: z.string().max(4096).optional() }).parse(req.body);
     await needCaptcha(req, body.captchaToken, "reset");
-    return core.passwordReset.start({ email: body.email, locale: body.locale, ip: req.ip });
+    const r = await core.passwordReset.start({ email: body.email, locale: body.locale, ip: req.ip });
+    return { ...r, demoCode: demoCodeFor(body.email) };
   });
   // 忘记密码 第二步:验证码 + 新密码两次 → 改密码、其他设备全部退出、本设备自动登录
   app.post("/api/auth/reset/verify", { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } }, async (req, reply) => {
@@ -1072,7 +1100,7 @@ export async function buildApp(core: Core, cfg: ApiConfig) {
   // 登录与注册:接入状态(Google / 人机验证 / 邮件)
   app.get("/admin-api/auth/status", async (req) => {
     await A(req);
-    const c = cfg.captcha ?? (cfg.production ? missingCaptcha : mockCaptcha);
+    const c = cfg.captcha ?? (cfg.production && !cfg.demo ? missingCaptcha : mockCaptcha);
     return {
       settings: await core.settings.get("auth"),
       google: { configured: !!(cfg.google?.clientId && cfg.google.clientSecret), mock: !(cfg.google?.clientId && cfg.google.clientSecret) && !cfg.production, redirectUri: `${(cfg.webUrl ?? "http://localhost:3000").replace(/\/$/, "")}/api/auth/google/callback` },

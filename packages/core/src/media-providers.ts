@@ -35,9 +35,22 @@ export interface AvatarVideoProvider { name: string; model: string; start(input:
 
 const CJK = /[぀-ヿ㐀-鿿가-힯]/;
 
+/** 音视频时长(秒)。有 ffprobe 用 ffprobe;没有时(例如 Vercel 只带了 ffmpeg)读 ffmpeg -i 输出里的 Duration */
+export async function probeDurationSec(file: string): Promise<number> {
+  try {
+    const { stdout } = await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", file]);
+    return Number(stdout.trim());
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+    const out: string = await run("ffmpeg", ["-hide_banner", "-i", file]).then((r) => r.stderr, (err: { stderr?: string }) => err.stderr ?? "");
+    const m = /Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/.exec(out);
+    if (!m) throw new Error("cannot read media duration");
+    return Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+  }
+}
+
 async function probeMs(file: string) {
-  const { stdout } = await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", file]);
-  return Math.round(Number(stdout.trim()) * 1000);
+  return Math.round((await probeDurationSec(file)) * 1000);
 }
 
 function tmpFile(ext: string) {
