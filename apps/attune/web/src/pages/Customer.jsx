@@ -23,7 +23,8 @@ const img = (f) => '/media/uploads/' + f;
 export function Home() {
   const { t } = useT();
   const { me, refresh } = useSession();
-  const [d] = useLoad(() => Promise.all([api('/characters'), api('/kbs'), api('/rooms')]), []);
+  // A feature locked by the member's tier (Ai4Sex bridge) answers 403: show it as empty instead of loading forever
+  const [d] = useLoad(() => Promise.all(['/characters', '/kbs', '/rooms'].map((p) => api(p).catch(() => []))), []);
   if (!d) return <p className="muted">{t('common.loading')}</p>;
   const [chars, kbs, rooms] = d;
   const steps = [

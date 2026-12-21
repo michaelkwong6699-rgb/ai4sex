@@ -2,11 +2,21 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
 import { ProviderError, type ProviderErrorKind, type VideoPoll } from "./providers.js";
 
 const run = promisify(execFile);
+
+// Homebrew's ffmpeg (macOS) is built without flite; then every language uses the hum placeholder.
+let fliteOk: boolean | undefined;
+function hasFlite() {
+  if (fliteOk === undefined) {
+    try { fliteOk = /\bflite\b/.test(execFileSync("ffmpeg", ["-hide_banner", "-filters"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })); }
+    catch { fliteOk = false; }
+  }
+  return fliteOk;
+}
 
 /**
  * 语音合成(TTS)+ 数字人口型视频(图片 + 声音 → 说话视频)的上游适配层。
@@ -53,14 +63,14 @@ export const mockTts: TtsProvider = {
     const textFile = tmpFile("txt");
     try {
       const female = !/^male|deep|man/i.test(input.voiceId ?? "");
-      if (!CJK.test(input.text)) {
+      if (!CJK.test(input.text) && hasFlite()) {
         // 英文等拉丁文字:ffmpeg 内置 flite 真实发音(机器人音,仅用于开发)
         fs.writeFileSync(textFile, input.text.replace(/[^\p{L}\p{N}\s.,!?'-]/gu, " ").slice(0, 1500) || "hello");
         const rate = Math.max(0.6, Math.min(1.6, input.speed ?? 1));
         await run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", `flite=textfile=${textFile}:voice=${female ? "slt" : "kal16"}`,
           "-af", `aresample=24000,atempo=${rate.toFixed(2)}`, "-c:a", "libmp3lame", "-b:a", "64k", out]);
       } else {
-        // 中日韩:flite 不支持,用按估算时长的"哼声"占位,接入 MiniMax 后就是真人声
+        // 中日韩(或 ffmpeg 没有 flite):用按估算时长的"哼声"占位,接入 MiniMax 后就是真人声
         const sec = estimateSpeechSeconds(input.text) / Math.max(0.6, input.speed ?? 1);
         const f = female ? 330 : 180;
         await run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", `sine=frequency=${f}:duration=${sec.toFixed(2)}`,

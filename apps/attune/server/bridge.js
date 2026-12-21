@@ -117,6 +117,8 @@ function mount(app) {
   const brandFile = (f, type) => (req, res) => res.type(type).set('Cache-Control', 'public, max-age=3600').sendFile(path.join(BRAND, f));
   app.get('/favicon.svg', brandFile('icon.svg', 'image/svg+xml'));
   app.get('/ai4live/logo.svg', brandFile('logo.svg', 'image/svg+xml'));
+  // 子品牌标记用外部脚本(同源),因为 Content-Security-Policy 不允许页面里的内联脚本
+  app.get('/ai4live/flag.js', (req, res) => res.type('application/javascript').set('Cache-Control', 'public, max-age=3600').send('window.__AI4LIVE__=true;'));
   app.get(['/brand/attune-app-icon-192.png', '/brand/attune-maskable-192.png'], brandFile('icon-192.png', 'image/png'));
   app.get(['/brand/attune-app-icon-512.png', '/brand/attune-maskable-512.png'], brandFile('icon-512.png', 'image/png'));
   const indexFile = path.join(__dirname, '..', 'web', 'dist', 'index.html');
@@ -126,7 +128,7 @@ function mount(app) {
       const st = fs.statSync(indexFile);
       if (st.mtimeMs !== page.mtime) {
         const raw = fs.readFileSync(indexFile, 'utf8');
-        page = { mtime: st.mtimeMs, html: raw.replace(/<title>[^<]*<\/title>/, '<title>Ai4Live · Ai4Sex</title>').replace('</head>', '<script>window.__AI4LIVE__=true</script></head>') };
+        page = { mtime: st.mtimeMs, html: raw.replace(/<title>[^<]*<\/title>/, '<title>Ai4Live · Ai4Sex</title>').replace('</head>', '<script src="/ai4live/flag.js"></script></head>') };
       }
       res.type('html').set('Cache-Control', 'no-cache').send(page.html);
     } catch { next(); }
@@ -158,8 +160,12 @@ function mount(app) {
     const token = newSession(u.id);
     res.cookie(SESSION_COOKIE, token, { httpOnly: true, sameSite: 'lax', maxAge: 30 * 864e5, secure: req.secure });
     const to = safeTo(req.query.to, admin ? '/admin' : '/app');
-    // 界面语言跟随 Ai4Sex,然后进入目标页面
-    res.type('html').send(`<!doctype html><meta charset="utf-8"><script>try{localStorage.setItem('lang',${JSON.stringify(lang)});localStorage.removeItem('me_cache')}catch(e){}location.replace(${JSON.stringify(to)})</script>`);
+    // 界面语言跟随 Ai4Sex,然后进入目标页面。
+    // 全站的 Content-Security-Policy 不允许内联脚本,这一页单独放行:只认这一次随机生成的 nonce。
+    const nonce = crypto.randomBytes(16).toString('base64');
+    res.removeHeader('Content-Security-Policy-Report-Only');
+    res.setHeader('Content-Security-Policy', `default-src 'none'; script-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`);
+    res.type('html').send(`<!doctype html><meta charset="utf-8"><script nonce="${nonce}">try{localStorage.setItem('lang',${JSON.stringify(lang)});localStorage.removeItem('me_cache')}catch(e){}location.replace(${JSON.stringify(to)})</script>`);
   });
 
   // 退出:清掉知音自己的会话,回到 Ai4Sex
