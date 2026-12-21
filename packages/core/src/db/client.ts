@@ -23,9 +23,24 @@ const migrationsDir = () => process.env.MIGRATIONS_DIR ?? path.resolve(path.dirn
 export async function connectDb(opts: { url?: string; pgliteDir?: string } = {}): Promise<{ db: DB; close: () => Promise<void> }> {
   const url = opts.url ?? process.env.DATABASE_URL;
   if (url) {
-    const pool = new pg.Pool({ connectionString: url, max: Number(process.env.DB_POOL_MAX ?? 10) });
+    const pool = new pg.Pool({
+      connectionString: url,
+      max: Number(process.env.DB_POOL_MAX ?? 10),
+      // 无服务器环境里函数会被冻结,闲置连接会被数据库断开;短一点的闲置时间能少遇到断线
+      idleTimeoutMillis: Number(process.env.DB_IDLE_MS ?? 10_000),
+    });
+    // 闲置连接被对方断开时 pg 会发 error 事件,不处理会让进程崩溃
+    pool.on("error", (e) => console.warn("[db] idle client error:", e.message));
     const db = drizzlePg(pool, { schema });
-    await migratePg(db, { migrationsFolder: migrationsDir() });
+    // 多个实例同时冷启动时可能同时跑迁移,撞到 "already exists" 就稍等重试
+    for (let attempt = 1; ; attempt++) {
+      try { await migratePg(db, { migrationsFolder: migrationsDir() }); break; }
+      catch (e) {
+        const code = (e as { cause?: { code?: string }; code?: string }).cause?.code ?? (e as { code?: string }).code;
+        if (attempt >= 3 || (code !== "23505" && code !== "42P07" && code !== "42710")) throw e;
+        await new Promise((r) => setTimeout(r, 500 * attempt));
+      }
+    }
     return { db, close: () => pool.end() };
   }
   const dir = opts.pgliteDir ?? process.env.PGLITE_DIR ?? path.resolve(process.cwd(), "../../data/pglite");

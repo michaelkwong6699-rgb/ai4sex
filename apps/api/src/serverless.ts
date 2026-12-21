@@ -19,16 +19,14 @@ env.STATIC_DIR ??= path.join(distDir, "static");
 env.MEDIA_DIR ??= "/tmp/ai4sex-media";
 env.DB_POOL_MAX ??= "3";
 
-/** 模拟语音要用 ffmpeg:把 ffmpeg-static 的程序放进 PATH */
+/** 模拟语音要用 ffmpeg:打包时已把程序放进 dist/bin,加进 PATH */
 function setupFfmpeg() {
+  const bundled = path.join(distDir, "bin");
+  if (fs.existsSync(path.join(bundled, "ffmpeg"))) { env.PATH = `${bundled}:${env.PATH ?? ""}`; return; }
   try {
     const bin = createRequire(import.meta.url)("ffmpeg-static") as string | null;
     if (!bin || !fs.existsSync(bin)) return;
-    const dir = "/tmp/ai4sex-bin";
-    fs.mkdirSync(dir, { recursive: true });
-    const link = path.join(dir, "ffmpeg");
-    if (!fs.existsSync(link)) fs.symlinkSync(bin, link);
-    env.PATH = `${dir}:${env.PATH ?? ""}`;
+    env.PATH = `${path.dirname(bin)}:${env.PATH ?? ""}`;
   } catch (e) { console.warn("[ffmpeg] not available:", (e as Error).message); }
 }
 

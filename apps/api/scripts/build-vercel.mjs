@@ -3,6 +3,7 @@ import { build } from "esbuild";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { createRequire } from "node:module";
 
 const app = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const core = path.resolve(app, "../../packages/core");
@@ -22,4 +23,10 @@ const copy = (from, to) => fs.cpSync(from, path.join(dist, to), { recursive: tru
 copy(path.join(core, "drizzle"), "drizzle");
 copy(path.join(core, "assets/placeholders"), "placeholders");
 copy(path.join(app, "static"), "static");
+// ffmpeg 程序直接复制进 dist/bin(Vercel 不会自动带上外部包里的二进制)
+const ffmpegBin = createRequire(path.join(app, "package.json"))("ffmpeg-static");
+if (!ffmpegBin || !fs.existsSync(ffmpegBin)) throw new Error("ffmpeg-static binary missing");
+fs.mkdirSync(path.join(dist, "bin"), { recursive: true });
+fs.copyFileSync(ffmpegBin, path.join(dist, "bin/ffmpeg"));
+fs.chmodSync(path.join(dist, "bin/ffmpeg"), 0o755);
 console.log("built", path.relative(app, dist));
