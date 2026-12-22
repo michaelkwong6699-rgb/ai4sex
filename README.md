@@ -214,8 +214,6 @@ pnpm dev              # 同时启动 API(4000)、网站(3000)、后台(3001)
 | 要做的事 | .env 设置 |
 |---|---|
 | MiniMax 聊天 | `PROVIDER_CHAT=minimax`、`MINIMAX_API_KEY=…` |
-| Venice 聊天 | `PROVIDER_CHAT=venice`、`VENICE_API_KEY=…`(换模型:`VENICE_CHAT_MODEL`) |
-| 聊天备用 cottoken | `PROVIDER_CHAT_BACKUP=cottoken`、`COTTOKEN_API_KEY=…`(主用出错或超时时自动换) |
 | MiniMax 出图 | `PROVIDER_IMAGE=minimax` |
 | MiniMax 图生视频 | `PROVIDER_VIDEO=minimax`(注意:单次时长受模型限制,15–30 秒需换支持长视频的模型) |
 | AI 合成语音(直播) | `PROVIDER_TTS=minimax`(用同一个 `MINIMAX_API_KEY`);音色 id 在后台"语音与数字人视频 → 音色列表"核对 / 增加 |
