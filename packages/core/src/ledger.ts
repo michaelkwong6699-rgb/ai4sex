@@ -80,18 +80,21 @@ export function createLedger(db: DB) {
       });
     },
 
-    /** 预扣。积分不足抛 InsufficientCreditsError。同一 requestId 重复调用返回同一笔预扣。 */
+    /**
+     * 预扣。积分不足抛 InsufficientCreditsError。同一 requestId 重复调用返回同一笔预扣,并带 fresh = false。
+     * 收了钱才干活的地方必须看 fresh:重复的请求号没有再收钱,不能再干一次活(否则重放旧请求就能白拿)。
+     */
     /** opts.purchasedOnly:只允许用购买积分(例如直播打赏,防止赠送积分被提现)。 */
     async hold(userId: string, amount: number, requestId: string, feature: string, opts: { purchasedOnly?: boolean } = {}) {
       if (!Number.isInteger(amount) || amount < 0) throw new Error("INVALID_AMOUNT");
       return db.transaction(async (tx) => {
+        const w = await lockWallet(tx, userId); // 先锁钱包再查重:同一请求号同时来两次时,后到的能看到前一笔
         const [dup] = await tx.select().from(holds).where(eq(holds.requestId, requestId));
         if (dup) {
           // 同一请求号必须是同一用户、同一功能、同一金额,否则视为冲突(防止不同操作误用同一个号而漏扣)
           if (dup.userId !== userId || dup.feature !== feature || dup.purchased + dup.reward !== amount) throw new Error("REQUEST_ID_CONFLICT");
-          return dup;
+          return { ...dup, fresh: false };
         }
-        const w = await lockWallet(tx, userId);
         const now = new Date();
         const grants = opts.purchasedOnly ? [] : await tx.select().from(rewardGrants)
           .where(and(eq(rewardGrants.userId, userId), gt(rewardGrants.remaining, 0), gt(rewardGrants.expiresAt, now)))
@@ -116,7 +119,7 @@ export function createLedger(db: DB) {
         await write(tx, userId, w, {
           requestId, type: "hold", purchasedDelta: -fromPurchased, rewardDelta: -fromReward, refType: "hold", refId: h!.id, meta: { feature },
         });
-        return h!;
+        return { ...h!, fresh: true };
       });
     },
 
@@ -192,7 +195,9 @@ export function createLedger(db: DB) {
           if (!fresh || fresh.remaining <= 0) return;
           const w = await lockWallet(tx, g.userId);
           await tx.update(rewardGrants).set({ remaining: 0 }).where(eq(rewardGrants.id, g.id));
-          await write(tx, g.userId, w, { requestId: `expire:${g.id}`, type: "reward_expire", rewardDelta: -Math.min(fresh.remaining, w.reward), refType: "reward_grant", refId: g.id });
+          // 过期后才退款的积分会让同一批次再过期一次,流水号不能重复
+          const again = await existingEntry(tx, `expire:${g.id}`, "reward_expire");
+          await write(tx, g.userId, w, { requestId: again ? `expire:${g.id}:${Date.now()}` : `expire:${g.id}`, type: "reward_expire", rewardDelta: -Math.min(fresh.remaining, w.reward), refType: "reward_grant", refId: g.id });
         });
       }
       return due.length;

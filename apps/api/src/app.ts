@@ -59,11 +59,14 @@ export async function buildApp(core: Core, cfg: ApiConfig) {
     genReqId: () => crypto.randomUUID(),
   });
   await app.register(cookie);
-  // 限流:每个登录会话(没登录按真实 IP)每分钟 300 次。按会话计数,避免手机运营商共用 IP(CGNAT)时多个用户互相挤占。
+  // 限流:每个登录用户(没登录按真实 IP)每分钟 300 次。按用户计数,避免手机运营商共用 IP(CGNAT)时多个用户互相挤占。
   // 知音服务器的内部调用(带共享密钥)不限流。
   const rateKey = (req: FastifyRequest) => {
-    const sid = /(?:^|;\s*)a?sid=([^;]{16,})/.exec(req.headers.cookie ?? "")?.[1];
-    if (sid) return "s:" + crypto.createHash("sha256").update(sid).digest("hex").slice(0, 24);
+    // 只认签名正确的登录:否则每次随便换个假 cookie 就能绕过限流(例如无限次猜密码)
+    for (const [, name, value] of (req.headers.cookie ?? "").matchAll(/(?:^|;\s*)(a?sid)=([\w.%-]{16,})/g)) {
+      const p = verify<{ uid?: string; aid?: string }>(`${cfg.sessionSecret}:${name === "sid" ? "user" : "admin"}`, value);
+      if (p) return `s:${p.uid ?? p.aid}`;
+    }
     const cf = req.headers["cf-connecting-ip"];
     return "ip:" + (typeof cf === "string" && cf ? cf : req.ip);
   };

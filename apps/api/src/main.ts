@@ -98,12 +98,19 @@ const app = await buildApp(core, {
   attune: { secret: bridgeSecret(env), publicUrl: env.ATTUNE_PUBLIC_URL ?? "http://localhost:3100", internalUrl: env.ATTUNE_INTERNAL_URL ?? "http://localhost:3100" },
 });
 
-// 每小时:过期奖励积分 + 对账检查
+// 启动后和每 10 分钟:退还生成途中服务中断、没人处理的预扣积分
+const interrupted = () => core.chat.refundInterrupted().then((n) => { if (n) console.log(`[ledger] 退还了 ${n} 笔中断的预扣`); }).catch((e) => console.error("[ledger] interrupted", e));
+interrupted();
+setInterval(interrupted, 10 * 60_000);
+
+// 每小时:过期奖励积分 + 对账检查。各步互不影响:一步出错,后面的照做
 setInterval(async () => {
+  for (const step of [
+    () => core.ledger.expireRewards(),
+    () => core.attuneBridge.autoConfirm(), // 知音嵌入版:超过 N 小时的预扣自动确认
+    () => core.affiliate.releaseAll(),
+  ]) await Promise.resolve().then(step).catch((e: unknown) => app.log.error(e));
   try {
-    await core.ledger.expireRewards();
-    await core.attuneBridge.autoConfirm(); // 知音嵌入版:超过 N 小时的预扣自动确认
-    await core.affiliate.releaseAll();
     // 每月 1 日(UTC)自动做团队长评级
     const now = new Date();
     const ov = await core.admin.affiliateOverview();

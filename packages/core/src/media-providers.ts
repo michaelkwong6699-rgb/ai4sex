@@ -4,7 +4,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
-import { ProviderError, type ProviderErrorKind, type VideoPoll } from "./providers.js";
+import { ProviderError, download, isBusy, pollError, request, type ProviderErrorKind, type VideoPoll } from "./providers.js";
 
 const run = promisify(execFile);
 
@@ -182,10 +182,10 @@ export function falAvatarVideo(key: string, model = process.env.FAL_AVATAR_MODEL
   const asInput = (url: string, file: string, mime: string) =>
     publicBase && url.startsWith("/") ? `${publicBase.replace(/\/$/, "")}${url}` : /^https?:/.test(url) ? url : `data:${mime};base64,${fs.readFileSync(file).toString("base64")}`;
   const call = async (url: string, init?: RequestInit) => {
-    const res = await fetch(url, { ...init, headers });
+    const res = await request(url, { ...init, headers });
     const json = (await res.json().catch(() => ({}))) as any;
     if (res.status === 422 || /content|nsfw|safety/i.test(String(json?.detail ?? ""))) throw new ProviderError("blocked", String(json?.detail ?? "blocked").slice(0, 200));
-    if (!res.ok && res.status !== 202) throw new ProviderError("error", `fal HTTP ${res.status}: ${JSON.stringify(json?.detail ?? json).slice(0, 200)}`);
+    if (!res.ok && res.status !== 202) throw new ProviderError("error", `fal HTTP ${res.status}: ${JSON.stringify(json?.detail ?? json).slice(0, 200)}`, isBusy(res.status));
     return json;
   };
   return {
@@ -206,13 +206,10 @@ export function falAvatarVideo(key: string, model = process.env.FAL_AVATAR_MODEL
         const out = await call(t.r);
         const url: string | undefined = out?.video?.url;
         if (!url) return { status: "failed", kind: "error", message: String(out?.detail ?? "no video url").slice(0, 200) };
-        const data = Buffer.from(await (await fetch(url)).arrayBuffer());
+        const data = await download(url);
         const sec = Number(out?.duration ?? t.sec);
         return { status: "done", data, mime: "video/mp4", costUsdMicros: Math.round(sec * usdPerSec * 1_000_000) };
-      } catch (e) {
-        if (e instanceof ProviderError) return { status: "failed", kind: e.kind, message: e.message };
-        return { status: "running" }; // 网络抖动:下次再查
-      }
+      } catch (e) { return pollError(e); }
     },
   };
 }

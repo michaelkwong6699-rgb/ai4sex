@@ -4,7 +4,7 @@ import path from "node:path";
 import { and, asc, desc, eq, gte, ilike, inArray, isNull, lt, or, sql, count, isNotNull } from "drizzle-orm";
 import type { DB } from "./db/client.js";
 import {
-  admins, affiliateProfiles, affiliateLedger, commissions, withdrawals, ageConfirmations, announcementAcks, announcements, auditLogs, characters, characterCategories, conversations, emailCodes,
+  admins, affiliateProfiles, affiliateLedger, commissions, withdrawals, ageConfirmations, announcementAcks, announcements, auditLogs, canvasCreations, characters, characterCategories, conversations, emailCodes,
   creditPackages, holds, ledgerEntries, linkCodes, messages, orders, paymentEvents, providerCalls, users,
 } from "./db/schema.js";
 import { createLedger, InsufficientCreditsError } from "./ledger.js";
@@ -180,10 +180,11 @@ export function createCore(deps: CoreDeps) {
       .orderBy(desc(emailCodes.createdAt)).limit(1);
     if (!row) throw new AppError("CODE_INVALID");
     if (row.expiresAt.getTime() < Date.now()) throw new AppError("CODE_EXPIRED");
-    if (row.attempts >= maxAttempts) throw new AppError("CODE_LOCKED", 429);
+    // 先占用一次机会再比对:同时发很多请求猜码,也只能猜 maxAttempts 次
+    const [tried] = await db.update(emailCodes).set({ attempts: sql`${emailCodes.attempts} + 1` }).where(and(eq(emailCodes.id, row.id), lt(emailCodes.attempts, maxAttempts))).returning();
+    if (!tried) throw new AppError("CODE_LOCKED", 429);
     if (!/^\d{6}$/.test(code.trim()) || codeHashOf(email, code.trim()) !== row.codeHash) {
-      await db.update(emailCodes).set({ attempts: row.attempts + 1 }).where(eq(emailCodes.id, row.id));
-      throw new AppError(row.attempts + 1 >= maxAttempts ? "CODE_LOCKED" : "CODE_INVALID", 400, { remaining: Math.max(0, maxAttempts - row.attempts - 1) });
+      throw new AppError(tried.attempts >= maxAttempts ? "CODE_LOCKED" : "CODE_INVALID", 400, { remaining: Math.max(0, maxAttempts - tried.attempts) });
     }
     const [used] = await db.update(emailCodes).set({ consumedAt: new Date() }).where(and(eq(emailCodes.id, row.id), isNull(emailCodes.consumedAt))).returning();
     if (!used) throw new AppError("CODE_INVALID");
@@ -344,9 +345,14 @@ export function createCore(deps: CoreDeps) {
     },
     /** 网站生成 6 位绑定码,10 分钟有效。 */
     async createLinkCode(userId: string) {
-      const code = String(crypto.randomInt(100000, 1000000));
-      await db.insert(linkCodes).values({ code, userId, expiresAt: new Date(Date.now() + 10 * 60_000) });
-      return code;
+      for (let i = 0; i < 10; i++) {
+        const code = String(crypto.randomInt(100000, 1000000));
+        const fresh = { userId, expiresAt: new Date(Date.now() + 10 * 60_000) };
+        // 撞上已过期的旧码就接着用这个号;撞上别人还有效的码就换一个
+        const [ok] = await db.insert(linkCodes).values({ code, ...fresh }).onConflictDoUpdate({ target: linkCodes.code, set: fresh, setWhere: lt(linkCodes.expiresAt, new Date()) }).returning();
+        if (ok) return code;
+      }
+      throw new AppError("LINK_CODE_FAILED", 503);
     },
     /**
      * Telegram 里输入绑定码,把这个 Telegram 账号并入网站账号,之后两边共用一个钱包。
@@ -367,7 +373,19 @@ export function createCore(deps: CoreDeps) {
       await db.transaction(async (tx) => {
         await tx.update(users).set({ telegramId: null, status: "merged" }).where(eq(users.id, tgUser.id));
         await tx.update(users).set({ telegramId: tgUser.telegramId, telegramUsername: tgUser.telegramUsername }).where(eq(users.id, webUser.id));
-        await tx.update(conversations).set({ userId: webUser.id }).where(eq(conversations.userId, tgUser.id));
+        // 两边都聊过同一个角色:聊天并到网站那一份,亲密度和最近互动取较大的
+        const mine = await tx.select().from(conversations).where(eq(conversations.userId, webUser.id));
+        for (const t of await tx.select().from(conversations).where(eq(conversations.userId, tgUser.id))) {
+          const w = mine.find((x) => x.characterId === t.characterId);
+          if (!w) { await tx.update(conversations).set({ userId: webUser.id }).where(eq(conversations.id, t.id)); continue; }
+          const later = (a: Date | null, b: Date | null) => (!a || (b && b > a) ? b : a);
+          await tx.update(messages).set({ conversationId: w.id }).where(eq(messages.conversationId, t.id));
+          await tx.update(conversations).set({
+            intimacy: Math.max(w.intimacy, t.intimacy), lastMessageAt: later(w.lastMessageAt, t.lastMessageAt)!, lastInteractionAt: later(w.lastInteractionAt, t.lastInteractionAt),
+            memorySince: w.memorySince < t.memorySince ? w.memorySince : t.memorySince,
+          }).where(eq(conversations.id, w.id));
+          await tx.delete(conversations).where(eq(conversations.id, t.id));
+        }
         await tx.delete(linkCodes).where(eq(linkCodes.code, lc.code));
       });
       return (await accounts.byId(webUser.id))!;
@@ -557,9 +575,11 @@ export function createCore(deps: CoreDeps) {
   }
 
   async function runPaid<T>(opts: { userId: string; requestId: string; feature: string; price: number; work: () => Promise<T> }) {
+    let h;
     try {
-      await ledger.hold(opts.userId, opts.price, opts.requestId, opts.feature);
+      h = await ledger.hold(opts.userId, opts.price, opts.requestId, opts.feature);
     } catch (e) { insufficient(e); }
+    if (!h!.fresh) throw new AppError("DUPLICATE_REQUEST", 409); // 同一请求号没有再收钱,不能再生成一次
     try {
       const out = await opts.work();
       await ledger.confirm(opts.requestId);
@@ -609,6 +629,13 @@ export function createCore(deps: CoreDeps) {
     };
     try { return price > 0 ? await runPaid({ userId, requestId, feature: "chat_voice_reply", price, work }) : await work(); }
     catch { return null; } // 余额不够或上游失败:不出语音,文字回复照常
+  }
+
+  /** 网络重试等原因把同一个请求又发了一次:找回第一次的那条回复(不重新生成,也不再扣费) */
+  async function replied(conversationId: string, requestId: string) {
+    const rows = await db.select().from(messages).where(and(eq(messages.conversationId, conversationId), sql`${messages.meta}->>'requestId' = ${requestId}`));
+    const message = rows.find((m) => m.role === "assistant");
+    return message ? { message, userMessage: rows.find((m) => m.role === "user"), meta: (message.meta ?? {}) as { audioUrl?: string; unintelligible?: boolean } } : null;
   }
 
   /** 文字回复(收文字聊天费);history 里语音消息按识别出的文字算 */
@@ -745,6 +772,8 @@ export function createCore(deps: CoreDeps) {
       if (!text) throw new AppError("EMPTY_MESSAGE");
       const { u, c } = await charCheck(input.userId, input.characterId);
       const conv = await ensureConversation(u.id, c.id);
+      const again = await replied(conv.id, input.requestId);
+      if (again) return { message: again.message, balance: await ledger.balance(u.id), price: 0, audioUrl: again.meta.audioUrl ?? null, memoryReset: false, intimacyUp: null };
       const cfg = await mediaCfg();
       const wantVoice = cfg.voice.enabled && (input.voice ?? u.voiceReply);
       // 要语音回复时,先确认余额够付文字 + 语音,避免文字扣了、语音不够
@@ -753,7 +782,7 @@ export function createCore(deps: CoreDeps) {
       const audioUrl = wantVoice ? await speak(u.id, c, reply, u.locale, `${input.requestId}:voice`, cfg.voice.replyCredits) : null;
       const [, assistant] = await db.insert(messages).values([
         { conversationId: conv.id, role: "user", kind: "text", content: text, channel: input.channel },
-        { conversationId: conv.id, role: "assistant", kind: "text", content: reply, channel: input.channel, creditsCost: price + (audioUrl ? cfg.voice.replyCredits : 0), meta: audioUrl ? { audioUrl } : wantVoice ? { voiceFailed: true } : {} },
+        { conversationId: conv.id, role: "assistant", kind: "text", content: reply, channel: input.channel, creditsCost: price + (audioUrl ? cfg.voice.replyCredits : 0), meta: { requestId: input.requestId, ...(audioUrl ? { audioUrl } : wantVoice ? { voiceFailed: true } : {}) } },
       ]).returning();
       const ti = await touchInteraction(conv.id, (await intimacyCfg()).points.text);
       await accounts.touch(u.id);
@@ -772,6 +801,8 @@ export function createCore(deps: CoreDeps) {
       const sec = await audioSeconds(input.audio, input.mime);
       if (sec > cfg.voice.maxInputSeconds + 1) throw new AppError("VOICE_TOO_LONG", 400, { maxSeconds: cfg.voice.maxInputSeconds });
       const conv = await ensureConversation(u.id, c.id);
+      const again = await replied(conv.id, input.requestId);
+      if (again) return { intimacyUp: null, memoryReset: false, understood: !again.meta.unintelligible, userMessage: again.userMessage!, message: again.message, audioUrl: again.meta.audioUrl ?? null, balance: await ledger.balance(u.id), language: String((again.userMessage?.meta as { lang?: string } | null)?.lang ?? "") };
       const sttId = `${input.requestId}:stt`;
       const stt = await runPaid({
         userId: u.id, requestId: sttId, feature: "chat_voice_in", price: cfg.voice.inputCredits,
@@ -787,8 +818,8 @@ export function createCore(deps: CoreDeps) {
         if (cfg.voice.refundUnintelligible) await ledger.refund(sttId, "unintelligible", { allowConfirmed: true });
         const audioUrl = await speak(u.id, c, cfg.voice.unintelligibleText, "en", `${input.requestId}:sorry`, 0);
         const [userMsg, assistant] = await db.insert(messages).values([
-          { conversationId: conv.id, role: "user", kind: "voice", content: "", mediaUrl: saved.url, channel: input.channel, meta: { lang: stt.language, seconds: Math.round(sec), understood: false } },
-          { conversationId: conv.id, role: "assistant", kind: "text", content: cfg.voice.unintelligibleText, channel: input.channel, meta: { audioUrl, unintelligible: true } },
+          { conversationId: conv.id, role: "user", kind: "voice", content: "", mediaUrl: saved.url, channel: input.channel, meta: { requestId: input.requestId, lang: stt.language, seconds: Math.round(sec), understood: false } },
+          { conversationId: conv.id, role: "assistant", kind: "text", content: cfg.voice.unintelligibleText, channel: input.channel, meta: { requestId: input.requestId, audioUrl, unintelligible: true } },
         ]).returning();
         const ti = cfg.voice.refundUnintelligible ? null : await touchInteraction(conv.id, (await intimacyCfg()).points.voice); // 退了识别费就不算一次付费互动
         return { intimacyUp: ti?.levelUp ?? null, memoryReset: conv.justReset, understood: false, userMessage: userMsg!, message: assistant!, audioUrl, balance: await ledger.balance(u.id), language: stt.language };
@@ -797,8 +828,8 @@ export function createCore(deps: CoreDeps) {
       const { text: reply, price } = await textReply(u, c, stt.text, locale, input.requestId);
       const audioUrl = cfg.voice.autoVoiceReplyToVoice ? await speak(u.id, c, reply, locale, `${input.requestId}:voice`, cfg.voice.replyCredits) : null;
       const [userMsg, assistant] = await db.insert(messages).values([
-        { conversationId: conv.id, role: "user", kind: "voice", content: stt.text, mediaUrl: saved.url, channel: input.channel, creditsCost: cfg.voice.inputCredits, meta: { lang: stt.language, seconds: Math.round(sec), understood: true } },
-        { conversationId: conv.id, role: "assistant", kind: "text", content: reply, channel: input.channel, creditsCost: price + (audioUrl ? cfg.voice.replyCredits : 0), meta: audioUrl ? { audioUrl } : {} },
+        { conversationId: conv.id, role: "user", kind: "voice", content: stt.text, mediaUrl: saved.url, channel: input.channel, creditsCost: cfg.voice.inputCredits, meta: { requestId: input.requestId, lang: stt.language, seconds: Math.round(sec), understood: true } },
+        { conversationId: conv.id, role: "assistant", kind: "text", content: reply, channel: input.channel, creditsCost: price + (audioUrl ? cfg.voice.replyCredits : 0), meta: { requestId: input.requestId, ...(audioUrl ? { audioUrl } : {}) } },
       ]).returning();
       const ti = await touchInteraction(conv.id, (await intimacyCfg()).points.voice);
       await accounts.touch(u.id);
@@ -814,6 +845,8 @@ export function createCore(deps: CoreDeps) {
       if (!model) throw new AppError("MODEL_NOT_AVAILABLE", 400);
       const price = model.credits;
       const conv = await ensureConversation(u.id, c.id);
+      const again = await replied(conv.id, input.requestId);
+      if (again) return { intimacyUp: null, memoryReset: false, message: again.message, file: resolveLocal(again.message.mediaUrl ?? "")!, balance: await ledger.balance(u.id), price: 0 };
       const extra = (input.prompt ?? "").trim().slice(0, 300);
       const prompt = `${c.imagePrompt || `${c.name}, portrait photo`}${extra ? `. ${extra}` : ""}. Same person as the reference photo, consistent face. Adult (18+). Photorealistic.`;
       const ref = refImageOf(c);
@@ -832,7 +865,7 @@ export function createCore(deps: CoreDeps) {
         },
       });
       const [m] = await db.insert(messages).values({
-        conversationId: conv.id, role: "assistant", kind: "image", content: extra, mediaUrl: result.url, channel: input.channel, creditsCost: price, meta: { model: model.key, modelLabel: model.label },
+        conversationId: conv.id, role: "assistant", kind: "image", content: extra, mediaUrl: result.url, channel: input.channel, creditsCost: price, meta: { requestId: input.requestId, model: model.key, modelLabel: model.label },
       }).returning();
       const ti = await touchInteraction(conv.id, (await intimacyCfg()).points.photo);
       return { intimacyUp: ti.levelUp, memoryReset: conv.justReset, message: m!, file: result.file, balance: await ledger.balance(u.id), price };
@@ -857,7 +890,9 @@ export function createCore(deps: CoreDeps) {
       const [dup] = await db.select().from(messages).where(and(eq(messages.conversationId, conv.id), sql`${messages.meta}->>'requestId' = ${input.requestId}`));
       if (dup) return { message: dup, balance: await ledger.balance(u.id), price: dup.creditsCost };
       const price = Math.ceil(model.creditsPerSec * input.seconds);
-      try { await ledger.hold(u.id, price, input.requestId, `video_${model.key}`); } catch (e) { insufficient(e); }
+      let h;
+      try { h = await ledger.hold(u.id, price, input.requestId, `video_${model.key}`); } catch (e) { insufficient(e); }
+      if (!h!.fresh) throw new AppError("DUPLICATE_REQUEST", 409);
       const extra = (input.prompt ?? "").trim().slice(0, 300);
       const [m] = await db.insert(messages).values({
         conversationId: conv.id, role: "assistant", kind: "video", content: extra, channel: input.channel, creditsCost: price, status: "pending",
@@ -871,6 +906,27 @@ export function createCore(deps: CoreDeps) {
       const [m] = await db.select({ m: messages, uid: conversations.userId }).from(messages).innerJoin(conversations, eq(conversations.id, messages.conversationId)).where(eq(messages.id, id));
       if (!m || m.uid !== userId) throw new AppError("NOT_FOUND", 404);
       return m.m;
+    },
+
+    /**
+     * 服务在生成途中重启 / 崩溃时,已经预扣的积分没人处理:超过 15 分钟的退还给用户(正常生成最多 3 分钟)。
+     * 还在排队或生成的视频有自己的后台任务和超时,这里只管「扣了积分但任务没建成」的。知音嵌入版(attune: 开头)另有规则,不动。
+     */
+    async refundInterrupted(minutes = 15) {
+      const rows = await db.select().from(holds).where(and(eq(holds.status, "held"), lt(holds.createdAt, new Date(Date.now() - minutes * 60_000)), sql`${holds.requestId} not like 'attune:%'`, or(
+        inArray(holds.feature, ["chat", "chat_voice_in", "chat_voice_reply", "canvas_companion", "attune_create", "attune_message", "attune_gift"]),
+        sql`${holds.feature} like 'photo%'`, sql`${holds.feature} like 'canvas_image%'`,
+        and(sql`${holds.feature} like 'video%'`, sql`not exists (select 1 from messages m where m.status = 'pending' and m.meta->>'requestId' = ${holds.requestId})`),
+        and(sql`${holds.feature} like 'canvas_video%'`, sql`not exists (select 1 from canvas_creations c where c.status in ('queued','running') and c.request_id = ${holds.requestId})`),
+      )));
+      let n = 0;
+      for (const h of rows) {
+        try {
+          await ledger.refund(h.requestId, "interrupted"); n++;
+          if (h.feature.startsWith("canvas_")) await db.update(canvasCreations).set({ status: "failed", error: "error", finishedAt: new Date() }).where(and(eq(canvasCreations.requestId, h.requestId), inArray(canvasCreations.status, ["queued", "running"])));
+        } catch (e) { console.error("[ledger] refund interrupted", h.requestId, e); }
+      }
+      return n;
     },
 
     /** 视频后台任务:排队的开始生成,生成中的查询结果。返回本轮完成 / 失败的消息(用来通知 Telegram 用户) */
@@ -887,7 +943,7 @@ export function createCore(deps: CoreDeps) {
       };
       const modelOf = (key: unknown) => cfg.videoModels.find((x) => x.key === key);
       const running = pending.filter((r) => (r.m.meta as any).taskId);
-      for (const row of running) {
+      for (const row of running) try {
         const meta = row.m.meta as Record<string, any>;
         const model = modelOf(meta.model);
         if (!model) { await fail(row, "error", "model removed"); continue; }
@@ -904,7 +960,7 @@ export function createCore(deps: CoreDeps) {
         await logProvider(String(meta.requestId), `video_${model.key}`, { provider: media.live ? model.provider : "mock", model: model.endpoint, costUsdMicros: r.costUsdMicros }, "ok", Number(meta.startedAt));
         const [m] = await db.update(messages).set({ status: "done", mediaUrl: saved.url, meta: { ...meta, doneAt: Date.now() } }).where(eq(messages.id, row.m.id)).returning();
         finished.push({ message: m!, userId: row.uid, ok: true });
-      }
+      } catch (e) { console.error("[chat] video", row.m.id, e); } // 一条出错不影响其他人的;下一轮再试,超时后退还
       let slots = cfg.videoConcurrency - running.length;
       for (const row of pending.filter((r) => !(r.m.meta as any).taskId)) {
         if (slots <= 0) break;
@@ -960,13 +1016,9 @@ export function createCore(deps: CoreDeps) {
       const o = await billing.orderById(orderId);
       if (!o) throw new AppError("ORDER_NOT_FOUND", 404);
       if (o.status !== "paid") throw new AppError("ORDER_NOT_PAID", 409);
-      await db.update(orders).set({ status: "refunded" }).where(eq(orders.id, o.id));
-      const bal = await ledger.balance(o.userId);
-      const takeP = Math.min(bal.purchased, o.credits);
-      if (takeP > 0) await ledger.adminAdjust(o.userId, -takeP, "purchased", `refund:${o.id}`, `order refund: ${reason}`, adminId);
-      const takeR = Math.min(bal.reward, o.bonusCredits);
-      if (takeR > 0) await ledger.adminAdjust(o.userId, -takeR, "reward", `refund-bonus:${o.id}`, `order refund: ${reason}`, adminId);
-      const clawed = await affiliate.clawbackOrder(o.id, reason);
+      const back = await takeBack(o, reason, adminId);
+      if (!back) throw new AppError("ORDER_NOT_PAID", 409);
+      const { takeP, clawed } = back;
       await audit(adminId, "order.refund", { type: "order", id: o.id }, { status: "paid" }, { status: "refunded", reason, creditsTaken: takeP, clawedCommissions: clawed }, ip);
       return { creditsTaken: takeP, uncovered: o.credits - takeP, clawedCommissions: clawed };
     },
@@ -990,8 +1042,8 @@ export function createCore(deps: CoreDeps) {
       }
       if (o.status === "refunded") return { order: o, credited: false };
       if (status === "refunded" && o.status === "paid") {
-        await db.update(orders).set({ status: "refunded" }).where(eq(orders.id, o.id));
-        await affiliate.clawbackOrder(o.id, `provider:${input.provider}`);
+        const back = await takeBack(o, `provider:${input.provider}`, "system");
+        if (back) await audit(null, "order.refund", { type: "order", id: o.id }, { status: "paid" }, { status: "refunded", reason: `provider:${input.provider}`, creditsTaken: back.takeP, clawedCommissions: back.clawed });
         return { order: { ...o, status: "refunded" }, credited: false };
       }
       if (o.status === "paid" && status !== "refunded") {
@@ -1002,7 +1054,8 @@ export function createCore(deps: CoreDeps) {
         status, payCurrency: input.payCurrency ?? o.payCurrency, txHash: input.txHash ?? o.txHash, raw: input.payload ?? o.raw,
         ...(input.providerOrderId ? { providerOrderId: input.providerOrderId } : {}),
         ...(status === "paid" ? { paidAt: new Date() } : {}),
-      }).where(eq(orders.id, o.id)).returning();
+      }).where(and(eq(orders.id, o.id), sql`${orders.status} not in ('paid','refunded')`)).returning(); // 同时到达的「确认中」通知不能盖掉「已付款」
+      if (!updated) { await fulfil(o.id); return { order: (await billing.orderById(o.id))!, credited: false }; }
       if (status === "paid") {
         await fulfil(o.id);
         return { order: updated!, credited: true };
@@ -1010,6 +1063,18 @@ export function createCore(deps: CoreDeps) {
       return { order: updated!, credited: false };
     },
   };
+
+  /** 订单退款:标记退款,扣回积分(余额不够就扣到 0)和相关佣金。已经退过的返回 null */
+  async function takeBack(o: typeof orders.$inferSelect, reason: string, by: string) {
+    const [mine] = await db.update(orders).set({ status: "refunded" }).where(and(eq(orders.id, o.id), eq(orders.status, "paid"))).returning();
+    if (!mine) return null;
+    const bal = await ledger.balance(o.userId);
+    const takeP = Math.min(bal.purchased, o.credits);
+    if (takeP > 0) await ledger.adminAdjust(o.userId, -takeP, "purchased", `refund:${o.id}`, `order refund: ${reason}`, by);
+    const takeR = Math.min(bal.reward, o.bonusCredits);
+    if (takeR > 0) await ledger.adminAdjust(o.userId, -takeR, "reward", `refund-bonus:${o.id}`, `order refund: ${reason}`, by);
+    return { takeP, clawed: await affiliate.clawbackOrder(o.id, reason) };
+  }
 
   async function fulfil(orderId: string) {
     const o = await billing.orderById(orderId);
