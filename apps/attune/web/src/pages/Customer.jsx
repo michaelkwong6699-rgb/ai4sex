@@ -3,7 +3,7 @@ import { LinkedAccounts, useOauthNotice } from './Human.jsx';
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, post, put, del, useT, useSession, useLoad, useErr, toast, Switch, Field, Modal, Icon, fmtTime, fmtNum, copy, Disclaimer, checkRefs, RefQuota, RefMedia, REF_ACCEPT, MAX_REFS, isVideoFile } from '../lib.jsx';
-import { LANGS } from '../i18n/dict.js';
+import { LANGS } from '../i18n/langs.js';
 import Stage from '../Stage.jsx';
 import { PosePanel, PosePicker } from './Pose.jsx';
 import { InstallCard } from '../Pwa.jsx';
@@ -23,7 +23,6 @@ const img = (f) => '/media/uploads/' + f;
 export function Home() {
   const { t } = useT();
   const { me, refresh } = useSession();
-  // A feature locked by the member's tier (Ai4Sex bridge) answers 403: show it as empty instead of loading forever
   const [d] = useLoad(() => Promise.all(['/characters', '/kbs', '/rooms'].map((p) => api(p).catch(() => []))), []);
   if (!d) return <p className="muted">{t('common.loading')}</p>;
   const [chars, kbs, rooms] = d;

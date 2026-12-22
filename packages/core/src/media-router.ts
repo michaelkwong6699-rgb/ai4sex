@@ -4,7 +4,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { ProviderError, mockVideo, type ImageProvider, type ImageResult, type VideoPoll } from "./providers.js";
+import { ProviderError, download, isBusy, mockVideo, pollError, request, type ImageProvider, type ImageResult, type VideoPoll } from "./providers.js";
 import { probeDurationSec } from "./media-providers.js";
 
 const run = promisify(execFile);
@@ -50,13 +50,11 @@ const dataUri = (ref: RefImage) => `data:${ref.mime};base64,${fs.readFileSync(re
 function falClient(key: string) {
   const headers = { "content-type": "application/json", authorization: `Key ${key}` };
   const call = async (url: string, init?: RequestInit, timeoutMs = 60_000) => {
-    const res = await fetch(url, { ...init, headers, signal: AbortSignal.timeout(timeoutMs) }).catch((e) => {
-      throw new ProviderError(e?.name === "TimeoutError" ? "timeout" : "error", String(e?.message ?? e));
-    });
+    const res = await request(url, { ...init, headers }, timeoutMs);
     const json = (await res.json().catch(() => ({}))) as any;
     const detail = JSON.stringify(json?.detail ?? json).slice(0, 300);
     if (res.status === 422 && /content|nsfw|safety|policy|moderation/i.test(detail)) throw new ProviderError("blocked", detail);
-    if (!res.ok && res.status !== 202) throw new ProviderError("error", `fal HTTP ${res.status}: ${detail}`);
+    if (!res.ok && res.status !== 202) throw new ProviderError("error", `fal HTTP ${res.status}: ${detail}`, isBusy(res.status));
     return json;
   };
   return { call };
@@ -73,8 +71,8 @@ export function falMediaRouter(key: string, stt: SttProvider): MediaRouter {
       const url: string | undefined = out?.images?.[0]?.url ?? out?.image?.url;
       if (!url) throw new ProviderError("error", `no image url: ${JSON.stringify(out).slice(0, 200)}`);
       if (out?.has_nsfw_concepts?.[0] === true) throw new ProviderError("blocked", "nsfw filter");
-      const res = await fetch(url);
-      return { data: Buffer.from(await res.arrayBuffer()), mime: res.headers.get("content-type") ?? "image/png", provider: "fal", model: model.endpoint, costUsdMicros: 0 };
+      const data = await download(url);
+      return { data, mime: data.mime || "image/png", provider: "fal", model: model.endpoint, costUsdMicros: 0 };
     },
     async videoStart(model, input) {
       const body: Record<string, unknown> = { prompt: input.prompt, duration: model.durationType === "string" ? String(input.seconds) : input.seconds };
@@ -91,12 +89,8 @@ export function falMediaRouter(key: string, stt: SttProvider): MediaRouter {
         const out = await call(t.r);
         const url: string | undefined = out?.video?.url ?? out?.videos?.[0]?.url;
         if (!url) return { status: "failed", kind: "error", message: String(out?.detail ?? "no video url").slice(0, 200) };
-        const data = Buffer.from(await (await fetch(url)).arrayBuffer());
-        return { status: "done", data, mime: "video/mp4", costUsdMicros: 0 };
-      } catch (e) {
-        if (e instanceof ProviderError) return { status: "failed", kind: e.kind, message: e.message };
-        return { status: "running" }; // 网络抖动:下次再查
-      }
+        return { status: "done", data: await download(url), mime: "video/mp4", costUsdMicros: 0 };
+      } catch (e) { return pollError(e); }
     },
     stt,
   };

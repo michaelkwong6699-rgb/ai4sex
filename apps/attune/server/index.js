@@ -110,10 +110,11 @@ app.get('/manifest.webmanifest', (req, res) => {
 });
 const dist = path.join(__dirname, '..', 'web', 'dist');
 app.get('/sw.js', (req, res) => res.sendFile(path.join(dist, 'sw.js'), { cacheControl: false, headers: { 'Cache-Control': 'no-cache', 'Content-Type': 'text/javascript; charset=utf-8' } }));
-app.use(express.static(dist, { index: false, maxAge: '1h' }));
+app.use(require('./static')(dist));
 app.get(/^\/(?!api|media|ws).*/, (req, res) => res.sendFile(path.join(dist, 'index.html')));
 // errors thrown by middleware (e.g. upload type / size limits) -> JSON instead of an HTML stack page
 app.use((err, req, res, next) => {
+  if (err.code === 'ERR_INVALID_ARG_TYPE' && /SQLite parameter/.test(err.message)) return res.status(400).json({ error: 'invalid_input' }); // an object / list where text was expected
   const multerCount = ['LIMIT_UNEXPECTED_FILE', 'LIMIT_FILE_COUNT'].includes(err.code);
   const st = err.status || (err.code === 'LIMIT_FILE_SIZE' ? 413 : multerCount ? 400 : typeof err.code === 'number' ? err.code : 500);
   if (st >= 500) console.error(err);
@@ -128,12 +129,13 @@ const WS_MAX_PER_IP = Number(process.env.WS_MAX_PER_IP) || 30;
 const wsPerIp = new Map();
 const wsIp = (req) => { try { return require('proxy-addr')(req, app.get('trust proxy fn')); } catch { return req.socket.remoteAddress || ''; } };
 wss.on('connection', (ws, req) => {
+  ws.on('error', () => {}); // oversized or broken frame: ws closes this socket itself; without a listener the error would end the whole server
   const ip = wsIp(req);
   if (wss.clients.size > WS_MAX || (wsPerIp.get(ip) || 0) >= WS_MAX_PER_IP) return ws.close(1013, 'busy');
   wsPerIp.set(ip, (wsPerIp.get(ip) || 0) + 1);
   ws.alive = true; ws.on('pong', () => { ws.alive = true; });
   ws.on('close', () => { const n = (wsPerIp.get(ip) || 1) - 1; n > 0 ? wsPerIp.set(ip, n) : wsPerIp.delete(ip); });
-  const q = new URL(req.url, 'http://x').searchParams;
+  let q; try { q = new URL(req.url, 'http://x').searchParams; } catch { return ws.close(1008, 'bad_request'); }
   const room = getRoom(q.get('room') || '');
   if (!room) return ws.close(4004, 'room_not_found');
   let role = q.get('role') || 'viewer';
@@ -150,6 +152,10 @@ wss.on('connection', (ws, req) => {
   if (role === 'console') ws.send(JSON.stringify({ type: 'state', live: room.live }));
   ws.on('message', (buf) => {
     let m; try { m = JSON.parse(buf); } catch { return; }
+    if (!m || typeof m !== 'object') return;
+    try { onMessage(m); } catch (e) { console.error('[ws]', e); } // one bad message must never end the server
+  });
+  const onMessage = (m) => {
     // end of a spoken line: from the output window / console; viewers only count when no output window is open (so a viewer cannot cut the host off)
     if (m.type === 'done' && (role !== 'viewer' || ![...room.clients].some((c) => c.role !== 'viewer'))) room.finish(Number(m.uid));
     if (role === 'viewer' && m.type === 'hello' && m.name && !client.name) { client.name = String(m.name).slice(0, 30); room.push({ type: 'enter', name: client.name, platform: 'site' }); }
@@ -158,7 +164,7 @@ wss.on('connection', (ws, req) => {
       room.push({ type: 'comment', name: client.name, text: String(m.text || '').slice(0, 200), platform: 'site' });
     }
     if (role === 'viewer' && m.type === 'like' && client.name && Date.now() - (client.lastLike || 0) > 1000 && (client.lastLike = Date.now())) room.feed({ type: 'event', event: { type: 'like', name: client.name } });
-  });
+  };
   ws.on('close', () => room.clients.delete(client));
 });
 // heartbeat: a socket that missed the last pong is gone (phone went to sleep, network dropped); free its slot

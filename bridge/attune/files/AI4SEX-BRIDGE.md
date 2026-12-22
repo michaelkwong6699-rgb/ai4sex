@@ -45,7 +45,7 @@ Ai4Sex 的 API 这边需要:
 嵌入 Ai4Sex 时,知音以 **Ai4Live** 的名字出现(只在设置了 `AI4SEX_BRIDGE_URL` 时生效,单独运行知音完全不受影响):
 
 - `server/bridge.js` 用 `server/ai4live/` 里的文件替换知音的图标:`/favicon.svg`、手机桌面图标。页面标题改成「Ai4Live · Ai4Sex」,页面里加一个标记 `window.__AI4LIVE__`。
-- `web/src/i18n/ai4sex.js` 看到这个标记后,把品牌名换成 Ai4Live,10 种语言都有对应的副标题。
+- `web/src/i18n/ai4live.js` 看到这个标记后,把品牌名换成 Ai4Live,10 种语言都有对应的副标题。
 - 站点名称(`site_name`)为空时,自动设为 Ai4Live;知音后台改过站点名称的不会被覆盖。
 
 ## 升级知音(推荐做法:一条命令)

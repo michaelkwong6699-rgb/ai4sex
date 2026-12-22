@@ -133,6 +133,7 @@ export function createBot(core: Core, opts: BotOptions) {
 
   async function handleError(ctx: Context, locale: string, e: unknown) {
     if (e instanceof AppError) {
+      if (e.code === "DUPLICATE_REQUEST") return; // Telegram 重复推送同一条消息:已经处理过,不再回复
       if (e.code === "INSUFFICIENT_CREDITS") return ctx.reply(t(locale, "no_credits"), { reply_markup: new InlineKeyboard().text(t(locale, "topup_btn"), "topup") });
       if (e.code === "CONTENT_BLOCKED") return ctx.reply(t(locale, "err_blocked"));
       if (e.code === "UPSTREAM_ERROR" || e.code === "UPSTREAM_TIMEOUT") return ctx.reply(t(locale, "err_upstream"));

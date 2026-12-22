@@ -1,23 +1,58 @@
-import React from 'react';
+import React, { Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
-import { BrowserRouter, Routes, Route, Navigate, NavLink, useNavigate, Link } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, NavLink, useNavigate, useLocation, Link } from 'react-router-dom';
 import './styles.css';
-import { I18nProvider, SessionProvider, Toaster, useSession, useT, LangSelect, Icon, post, api, useErr, toast } from './lib.jsx';
-import { Home, Characters, CharacterEdit, Knowledge, KnowledgeEdit, Rooms, Studio, Widgets, Billing, Account, Music, Create } from './pages/Customer.jsx';
-import { AdminHome, Upstreams, Users, Finance, Announcements, Gifts, SiteSettings, Audit } from './pages/Admin.jsx';
-import { Watch, CsChat } from './pages/Public.jsx';
-import { DirectorList, DirectorProject } from './pages/Director.jsx';
-import { Pricing, Cards, Library } from './pages/AdminMore.jsx';
-import { AssetStudio } from './pages/Assets.jsx';
-import { StageOutput } from './pages/Output.jsx';
-import { RefLibPage, AdminRefLib } from './pages/RefLib.jsx';
-import { AdminLora } from './pages/Lora.jsx';
-import { AdminPrompts } from './pages/Prompts.jsx';
-import { AdminStorage } from './pages/Storage.jsx';
+import { I18nProvider, SessionProvider, Toaster, useSession, useT, LangSelect, Icon, post, api, useErr, toast, detectLang } from './lib.jsx';
+import { loadLang } from './i18n/load.js';
 import { HumanCheck, SocialButtons, useAuthOptions, useOauthNotice, AdminAuth } from './pages/Human.jsx';
 import { registerSW, InstallNav, InstallBanner, OfflineBar } from './Pwa.jsx';
 
 registerSW();
+
+// Pages are downloaded when they are opened. After an update an old tab asks for files that no longer exist: reload once to get the new version.
+window.addEventListener('vite:preloadError', (e) => {
+  const last = Number(sessionStorage.getItem('reloaded_at')) || 0;
+  if (!navigator.onLine || Date.now() - last < 30000) return;
+  sessionStorage.setItem('reloaded_at', String(Date.now())); e.preventDefault(); location.reload();
+});
+const page = (load, name) => React.lazy(() => load().then((m) => ({ default: m[name] })));
+const CustomerPages = () => import('./pages/Customer.jsx');
+const Home = page(CustomerPages, 'Home'); const Characters = page(CustomerPages, 'Characters'); const CharacterEdit = page(CustomerPages, 'CharacterEdit'); const Knowledge = page(CustomerPages, 'Knowledge'); const KnowledgeEdit = page(CustomerPages, 'KnowledgeEdit'); const Rooms = page(CustomerPages, 'Rooms'); const Studio = page(CustomerPages, 'Studio'); const Widgets = page(CustomerPages, 'Widgets'); const Billing = page(CustomerPages, 'Billing'); const Account = page(CustomerPages, 'Account'); const Music = page(CustomerPages, 'Music'); const Create = page(CustomerPages, 'Create');
+const AdminPages = () => import('./pages/Admin.jsx');
+const AdminHome = page(AdminPages, 'AdminHome'); const Upstreams = page(AdminPages, 'Upstreams'); const Users = page(AdminPages, 'Users'); const Finance = page(AdminPages, 'Finance'); const Announcements = page(AdminPages, 'Announcements'); const Gifts = page(AdminPages, 'Gifts'); const SiteSettings = page(AdminPages, 'SiteSettings'); const Audit = page(AdminPages, 'Audit');
+const PublicPages = () => import('./pages/Public.jsx');
+const Watch = page(PublicPages, 'Watch'); const CsChat = page(PublicPages, 'CsChat');
+const DirectorPages = () => import('./pages/Director.jsx');
+const DirectorList = page(DirectorPages, 'DirectorList'); const DirectorProject = page(DirectorPages, 'DirectorProject');
+const AdminMorePages = () => import('./pages/AdminMore.jsx');
+const Pricing = page(AdminMorePages, 'Pricing'); const Cards = page(AdminMorePages, 'Cards'); const Library = page(AdminMorePages, 'Library');
+const AssetsPages = () => import('./pages/Assets.jsx');
+const AssetStudio = page(AssetsPages, 'AssetStudio');
+const OutputPages = () => import('./pages/Output.jsx');
+const StageOutput = page(OutputPages, 'StageOutput');
+const RefLibPages = () => import('./pages/RefLib.jsx');
+const RefLibPage = page(RefLibPages, 'RefLibPage'); const AdminRefLib = page(RefLibPages, 'AdminRefLib');
+const LoraPages = () => import('./pages/Lora.jsx');
+const AdminLora = page(LoraPages, 'AdminLora');
+const PromptsPages = () => import('./pages/Prompts.jsx');
+const AdminPrompts = page(PromptsPages, 'AdminPrompts');
+const StoragePages = () => import('./pages/Storage.jsx');
+const AdminStorage = page(StoragePages, 'AdminStorage');
+
+class PageError extends React.Component {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  componentDidUpdate(prev) { if (this.state.failed && prev.at !== this.props.at) this.setState({ failed: false }); }
+  render() { return this.state.failed ? <Oops /> : this.props.children; }
+}
+function Oops() {
+  const { t } = useT();
+  return <div className="card col gap-lg" style={{ maxWidth: 460, margin: '40px auto' }}><p>{t('common.pageFailed')}</p><div><button className="btn primary" onClick={() => location.reload()}>{t('common.reload')}</button></div></div>;
+}
+function Page({ children }) {
+  const { t } = useT();
+  return <PageError at={useLocation().pathname}><Suspense fallback={<div className="muted" style={{ padding: 24 }}>{t('common.loading')}</div>}>{children}</Suspense></PageError>;
+}
 
 function Auth({ mode }) {
   const { t } = useT();
@@ -124,7 +159,7 @@ function Shell({ admin, children }) {
         <div className="row" style={{ padding: '0 6px' }}><LangSelect /><button className="btn ghost sm" onClick={logout} title={t('nav.logout')}><Icon name="logout" size={16} /></button></div>
       </div>
     </aside>
-    <main className="main"><OfflineBar /><InstallBanner />{children}</main>
+    <main className="main"><OfflineBar /><InstallBanner /><Page>{children}</Page></main>
   </div>;
 }
 
@@ -139,9 +174,9 @@ function App() {
     <Route path="/" element={<Root />} />
     <Route path="/login" element={<Auth mode="login" />} />
     <Route path="/register" element={<Auth mode="register" />} />
-    <Route path="/live/:id" element={<Watch />} />
-    <Route path="/stage/:id" element={<StageOutput />} />
-    <Route path="/cs/:id" element={<CsChat />} />
+    <Route path="/live/:id" element={<Page><Watch /></Page>} />
+    <Route path="/stage/:id" element={<Page><StageOutput /></Page>} />
+    <Route path="/cs/:id" element={<Page><CsChat /></Page>} />
     <Route path="/app" element={<Shell><Home /></Shell>} />
     <Route path="/app/characters" element={<Shell><Characters /></Shell>} />
     <Route path="/app/characters/:id" element={<Shell><CharacterEdit /></Shell>} />
@@ -179,6 +214,6 @@ function App() {
   </Routes>;
 }
 
-createRoot(document.getElementById('root')).render(
+loadLang(detectLang()).then(() => createRoot(document.getElementById('root')).render(
   <I18nProvider><SessionProvider><BrowserRouter><App /><Toaster /></BrowserRouter></SessionProvider></I18nProvider>
-);
+));

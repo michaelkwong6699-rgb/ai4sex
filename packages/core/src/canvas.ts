@@ -122,10 +122,12 @@ export function createCanvas(db: DB, ledger: Ledger, settings: Settings, deps: {
   }
 
   const holdOrThrow = async (userId: string, price: number, requestId: string, feature: string) => {
-    try { await ledger.hold(userId, price, requestId, feature); } catch (e) {
+    let h;
+    try { h = await ledger.hold(userId, price, requestId, feature); } catch (e) {
       if (e instanceof InsufficientCreditsError) throw new CanvasError("INSUFFICIENT_CREDITS", 402, { needed: e.needed, available: e.available });
       throw e;
     }
+    if (!h.fresh) throw new CanvasError("DUPLICATE_REQUEST", 409); // 同一请求号没有再收钱,不能再生成一次
   };
 
   const api = {

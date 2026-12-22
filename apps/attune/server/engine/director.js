@@ -100,6 +100,12 @@ const save = (id, fields) => {
   const keys = Object.keys(fields);
   run(`UPDATE dr_projects SET ${keys.map((k) => k + '=?').join(', ')}, updated_at=? WHERE id=?`, ...keys.map((k) => (typeof fields[k] === 'string' ? fields[k] : JSON.stringify(fields[k]))), now(), id);
 };
+// The AI needs a while and the user may edit meanwhile: put a result into the current state, never into the copy read before the call.
+function updateEpisode(id, no, fn) {
+  const p = load(id); const eps = J(p && p.episodes, []); const ep = eps.find((e) => e.no === no);
+  if (!ep) throw Object.assign(new Error('not_found'), { code: 404 });
+  fn(ep); save(id, { episodes: eps });
+}
 const setBusy = (id, b) => save(id, { busy: b || {} });
 // Run one background task per project; progress is stored so the UI can poll and the user can leave the page.
 function assertIdle(p) { const b = J((load(p.id) || p).busy, {}); if (b.task && !b.error) { const e = new Error('busy'); e.code = 409; throw e; } }
@@ -111,9 +117,13 @@ for (const p of all("SELECT id, busy FROM dr_projects WHERE busy LIKE '%\"task\"
 }
 function runTask(p, task, total, fn, refund) {
   assertIdle(p);
-  const charged = refund && refund.info;
-  setBusy(p.id, { task, done: 0, total, started: now(), charged });
-  const tick = (done, label) => setBusy(p.id, { task, done, total, label, started: now(), charged });
+  // charged = what to give back if the server stops now. Tasks billed per episode report each charge with tick.charged();
+  // it is forgotten as soon as that episode is finished.
+  let charged = refund && refund.info; let state = { task, done: 0, total };
+  const write = (more) => { state = { ...state, ...more }; setBusy(p.id, { ...state, started: now(), charged }); };
+  write();
+  const tick = (done, label) => { if (!refund) charged = undefined; write({ done, label }); };
+  tick.charged = (r) => { charged = r ? r.info : undefined; write(); };
   (async () => {
     try { await fn(tick); setBusy(p.id, {}); }
     catch (e) { console.error('director task', task, e); setBusy(p.id, { error: String(e.message || e.code || e).slice(0, 200), task }); }
@@ -227,12 +237,15 @@ BIBLE: ${bibleBrief(bible)}
 STORY SO FAR: ${eps.slice(-10).map((e) => `${e.no}. ${e.title}: ${e.summary} (ends: ${e.cliffhanger})`).join('\n')}
 If new characters or locations are needed, add them to "new_characters"/"new_locations" with new ids (c${(bible.characters || []).length + 1}…, s${(bible.locations || []).length + 1}…).
 JSON: {"episodes":[{"no":${from},"title":"","summary":"","hook":"","beats":[],"cliffhanger":"","paywall":false,"characters":[],"locations":[]}],"new_characters":[],"new_locations":[]}`, 5000);
-  bible.characters = [...(bible.characters || []), ...(r.new_characters || [])];
-  bible.locations = [...(bible.locations || []), ...(r.new_locations || [])];
+  const cur = load(p.id); if (!cur) throw new Error('not_found'); // the user may have edited while the AI was writing
+  const cb = J(cur.bible, {}); const now_ = J(cur.episodes, []);
+  cb.characters = [...(cb.characters || []), ...(r.new_characters || [])];
+  cb.locations = [...(cb.locations || []), ...(r.new_locations || [])];
+  eps.length = 0; eps.push(...now_);
   for (const e of r.episodes || []) if (e.no >= from && e.no <= to && !eps.find((x) => x.no === e.no)) eps.push(newEp(e, S));
   for (let no = from; no <= to; no++) if (!eps.find((e) => e.no === no)) eps.push(newEp({ no, title: '#' + no }, S));
   eps.sort((x, y) => x.no - y.no);
-  save(p.id, { bible, episodes: eps });
+  save(p.id, { bible: cb, episodes: eps });
   tick(1);
 }
 
@@ -260,9 +273,8 @@ ${ep.script && note ? 'CURRENT DRAFT: ' + JSON.stringify(ep.script).slice(0, 120
 JSON: {"scenes":[{"location_id":"s1","heading":"INT. ... - NIGHT","characters":["c1"],"blocks":[{"t":"action","text":""},{"t":"dialogue","char":"c1","paren":"","text":"","vo":false}]}]}
 
 SOURCE (for flavour and lines worth keeping):\n${sourceDigest(p, 12000)}`, 5000);
-  ep.script = { scenes: (r.scenes || []).map((sc, i) => ({ id: String(i + 1), ...sc, blocks: (sc.blocks || []).filter((b) => b && b.text) })), at: now() };
-  ep.shots = ep.shots || [];
-  save(p.id, { episodes: eps });
+  const text = { scenes: (r.scenes || []).map((sc, i) => ({ id: String(i + 1), ...sc, blocks: (sc.blocks || []).filter((b) => b && b.text) })), at: now() };
+  updateEpisode(p.id, no, (e) => { e.script = text; e.shots = e.shots || []; });
 }
 
 // ---------------- 4. storyboard per episode ----------------
@@ -299,8 +311,7 @@ JSON: {"shots":[{"scene":"1","location_id":"s1","characters":["c1"],"size":"ms",
     const n = Math.ceil(d / MAX);
     for (let i = 0; i < n; i++) shots.push({ ...base, id: shotId(), duration: Math.round(Math.min(MAX, d / n) * 2) / 2, part: n > 1 ? `${i + 1}/${n}` : '', dialogue: i === 0 ? base.dialogue : [] });
   }
-  ep.shots = shots; ep.storyboard_model = vm ? vm.id : null; ep.storyboard_at = now();
-  save(p.id, { episodes: eps });
+  updateEpisode(p.id, no, (e) => { e.shots = shots; e.storyboard_model = vm ? vm.id : null; e.storyboard_at = now(); });
 }
 
 // ---------------- 5. reference images & shot video ----------------
@@ -387,5 +398,5 @@ JSON: {"shots":[{"id":"","prompt":""}]}`, 6000);
 // Shot price = seconds (rounded up) x model credits/s x resolution multiplier
 const shotCost = (vm, shot, resMult = 100) => Math.ceil(Math.ceil(Number(shot.duration) || 1) * (Number(vm.credits) || 0) * resMult / 100);
 
-module.exports = { optimizePrompts, promptFor, refTags, askJSON, assertIdle, DIR, sourcePath, readSource, lengthUnits, recommend, compression, load, save, runTask, analyze, plan, extend, script, storyboard,
+module.exports = { updateEpisode, optimizePrompts, promptFor, refTags, askJSON, assertIdle, DIR, sourcePath, readSource, lengthUnits, recommend, compression, load, save, runTask, analyze, plan, extend, script, storyboard,
   refsFor, shotPrompt, shotCost, textModel, videoModel, textCost, charge, chunk, MAX_REFS, SHOT_SIZES, ANGLES, MOVES, TRANSITIONS };

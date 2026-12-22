@@ -334,16 +334,17 @@ export function createAffiliate(db: DB, ledger: Ledger, settings: Settings) {
       const p = await profile(userId);
       if (!p || p.status !== "active") throw new AffiliateError("AFFILIATE_FROZEN", 403);
       const cr = await settings.get("credits");
-      const credits = Math.floor((cents * cr.perUsd) / 100);
-      const bonus = Math.floor((credits * c.convertBonusPct) / 100);
-      await db.transaction(async (tx) => {
+      const { credits, bonus } = await db.transaction(async (tx) => {
         await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${"aff:" + userId}))`).catch(() => {});
         const [dup] = await tx.select().from(affiliateLedger).where(eq(affiliateLedger.requestId, `conv:${requestId}`));
-        if (dup) return;
+        if (dup) return dup.meta as { credits: number; bonus: number }; // 重复提交:只按当时扣掉的佣金给积分,不看这次传来的金额
         const [r] = await tx.select({ s: sql<number>`coalesce(sum(${affiliateLedger.deltaCents}) filter (where ${affiliateLedger.availableAt} <= now()),0)::int` })
           .from(affiliateLedger).where(eq(affiliateLedger.userId, userId));
         if (Number(r?.s ?? 0) < cents) throw new AffiliateError("INSUFFICIENT_COMMISSION");
-        await writeLedger(tx, { userId, requestId: `conv:${requestId}`, type: "convert", deltaCents: -cents, availableAt: new Date(), meta: { credits, bonus } });
+        const credits = Math.floor((cents * cr.perUsd) / 100);
+        const got = { credits, bonus: Math.floor((credits * c.convertBonusPct) / 100) };
+        await writeLedger(tx, { userId, requestId: `conv:${requestId}`, type: "convert", deltaCents: -cents, availableAt: new Date(), meta: got });
+        return got;
       });
       await ledger.creditPurchased(userId, credits, `aff-conv:${requestId}`, { type: "affiliate_convert", id: requestId });
       if (bonus > 0) await ledger.grantReward(userId, bonus, `aff-conv-bonus:${requestId}`, "affiliate_convert_bonus", cr.convertBonusValidDays);

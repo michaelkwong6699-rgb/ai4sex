@@ -45,6 +45,9 @@ const edits = [
   ['web/src/i18n/dict.js', '合并桥接文案', (s) => s.includes('ai4sex.js'), (s) => s
     .replace(/^(const base = )/m, `import ai4sex from './ai4sex.js'; // ${MARK}\n$1`)
     .replace(/(export const DICT = [^\n]*)( \}\]\)\);)$/m, '$1, ...(ai4sex[k] || {})$2')],
+  ['web/src/i18n/load.js', '嵌入时换成子品牌 Ai4Live', (s) => s.includes('ai4live.js'), (s) => s
+    .replace(/^(const LOAD = )/m, `import { liveBrand } from './ai4live.js'; // ${MARK}\n$1`)
+    .replace('ready[l] = (await LOAD[l]()).default;', 'ready[l] = { ...(await LOAD[l]()).default, ...liveBrand(l) };')],
   ['web/src/main.jsx', '登录页跳转到 Ai4Sex', (s) => s.includes('/api/bridge/info'), (s) => s
     .replace(/^  const \[busy, setBusy\] = React\.useState\(false\);\n(?=[\s\S]{0,1500}?^  const submit = async \(e\) => \{)/m, `  const [busy, setBusy] = React.useState(false);
   // ${MARK} 嵌入 Ai4Sex 时不用知音自己的登录:跳到 Ai4Sex 登录后再回来(?local=1 可用本地管理员登录)
@@ -103,7 +106,7 @@ for (const [file, label, already, edit] of edits) {
 const checks = [
   ['web/src/main.jsx', "t('ai4sex.redirecting')"], ['web/src/main.jsx', 'if (br) items = items.filter'], ['web/src/main.jsx', 'locked(to)'], ['web/src/main.jsx', "t('ai4sex.back')"],
   ['web/src/main.jsx', "'/login?next=' + encodeURIComponent(location.pathname)"], ['web/src/main.jsx', 'br ? me.user.name'],
-  ['web/src/i18n/dict.js', '...(ai4sex[k] || {})'], ['server/auth.js', "new RegExp('(?:^|;\\\\s*)' + SESSION_COOKIE"], ['server/auth.js', 'module.exports = { SESSION_COOKIE'],
+  ['web/src/i18n/dict.js', '...(ai4sex[k] || {})'], ['web/src/i18n/load.js', '...liveBrand(l)'], ['server/auth.js', "new RegExp('(?:^|;\\\\s*)' + SESSION_COOKIE"], ['server/auth.js', 'module.exports = { SESSION_COOKIE'],
   ['web/src/pages/Customer.jsx', "t('ai4sex.managed')"],
 ];
 // 这些写死的 'sid' 必须全部换掉,否则嵌入模式下知音会话会和 Ai4Sex 的 sid 冲突

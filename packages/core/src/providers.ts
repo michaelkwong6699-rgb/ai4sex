@@ -11,7 +11,30 @@ import { fileURLToPath } from "node:url";
 
 export type ProviderErrorKind = "error" | "timeout" | "blocked";
 export class ProviderError extends Error {
-  constructor(public kind: ProviderErrorKind, message: string) { super(message); }
+  /** transient = 临时问题(网络抖动、对方繁忙):已经提交的任务应该稍后再查,不能当成失败 */
+  constructor(public kind: ProviderErrorKind, message: string, public transient = false) { super(message); }
+}
+export const isBusy = (status: number) => status === 408 || status === 429 || status >= 500;
+
+/** 请求上游:带超时;网络错误统一成 ProviderError(临时问题) */
+export async function request(url: string, init: RequestInit = {}, timeoutMs = 60_000) {
+  try { return await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) }); }
+  catch (e) { throw new ProviderError((e as Error)?.name === "TimeoutError" ? "timeout" : "error", String((e as Error)?.message ?? e), true); }
+}
+/** 下载上游生成的文件。错误页不能当成图片 / 视频存下来 */
+export async function download(url: string, timeoutMs = 180_000) {
+  const res = await request(url, {}, timeoutMs);
+  const type = res.headers.get("content-type") ?? "";
+  if (!res.ok || /^(text\/html|application\/json)/i.test(type)) throw new ProviderError("error", `download HTTP ${res.status} ${type}`.trim(), true);
+  let data: Buffer;
+  try { data = Buffer.from(await res.arrayBuffer()); } catch (e) { throw new ProviderError("error", `download interrupted: ${(e as Error).message}`, true); }
+  if (!data.length) throw new ProviderError("error", "empty file", true);
+  return Object.assign(data, { mime: type });
+}
+/** 查询任务时出错:临时问题 → 还在进行(下次再查,超时规则兜底);其余 → 失败 */
+export function pollError(e: unknown): VideoPoll {
+  if (e instanceof ProviderError && !e.transient) return { status: "failed", kind: e.kind, message: e.message };
+  return { status: "running" };
 }
 
 export interface ChatInput {
@@ -186,15 +209,21 @@ export function minimaxVideo(key: string, model = process.env.MINIMAX_VIDEO_MODE
       return String(json.task_id);
     },
     async poll(taskId) {
-      const q = await fetch(`${base}/v1/query/video_generation?task_id=${encodeURIComponent(taskId)}`, { headers }).then((r) => r.json() as any);
+      const get = async (url: string) => {
+        const r = await request(url, { headers });
+        if (isBusy(r.status)) throw new ProviderError("error", `minimax HTTP ${r.status}`, true);
+        return (await r.json().catch(() => ({}))) as any;
+      };
+      try {
+      const q = await get(`${base}/v1/query/video_generation?task_id=${encodeURIComponent(taskId)}`);
       const st = String(q?.status ?? "");
       if (st === "Fail") return { status: "failed", kind: "error", message: q?.base_resp?.status_msg ?? "failed" };
       if (st !== "Success" || !q?.file_id) return { status: "running" };
-      const f = await fetch(`${base}/v1/files/retrieve?file_id=${encodeURIComponent(q.file_id)}`, { headers }).then((r) => r.json() as any);
+      const f = await get(`${base}/v1/files/retrieve?file_id=${encodeURIComponent(q.file_id)}`);
       const url = f?.file?.download_url;
       if (!url) return { status: "failed", kind: "error", message: "no download url" };
-      const data = Buffer.from(await (await fetch(url)).arrayBuffer());
-      return { status: "done", data, mime: "video/mp4", costUsdMicros: 0 };
+      return { status: "done", data: await download(url), mime: "video/mp4", costUsdMicros: 0 };
+      } catch (e) { return pollError(e); }
     },
   };
 }

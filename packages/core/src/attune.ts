@@ -133,9 +133,10 @@ export function createAttune(db: DB, ledger: Ledger, settings: Settings, deps: {
   async function chargeUnit(host: Host, sessionId: string, unitIndex: number) {
     const price = await unitCredits();
     const rid = `live:${sessionId}:${unitIndex}`;
-    await ledger.hold(host.ownerId!, price, rid, "attune_live");
+    const { fresh } = await ledger.hold(host.ownerId!, price, rid, "attune_live");
     await ledger.confirm(rid);
-    await db.update(attuneSessions).set({ unitsCharged: sql`${attuneSessions.unitsCharged} + 1`, creditsCharged: sql`${attuneSessions.creditsCharged} + ${price}` })
+    // 按单位序号记,重复处理同一个单位时不会多记(多记会让后面的单位漏收)
+    await db.update(attuneSessions).set({ unitsCharged: sql`greatest(${attuneSessions.unitsCharged}, ${unitIndex + 1})`, creditsCharged: sql`${attuneSessions.creditsCharged} + ${fresh ? price : 0}` })
       .where(eq(attuneSessions.id, sessionId));
   }
 
@@ -210,8 +211,11 @@ export function createAttune(db: DB, ledger: Ledger, settings: Settings, deps: {
       const key = `${userId}:${hostId}`;
       if (Date.now() - (lastMsgAt.get(key) ?? 0) < c.userMsgCooldownSec * 1000) throw new AttuneError("TOO_FAST", 429);
       if (c.questionPriceCredits > 0) {
-        try { await ledger.hold(userId, c.questionPriceCredits, requestId, "attune_message"); await ledger.confirm(requestId); }
-        catch (e) { if (e instanceof InsufficientCreditsError) throw new AttuneError("INSUFFICIENT_CREDITS", 402); throw e; }
+        try {
+          const h = await ledger.hold(userId, c.questionPriceCredits, requestId, "attune_message");
+          if (!h.fresh) throw new AttuneError("DUPLICATE", 409);
+          await ledger.confirm(requestId);
+        } catch (e) { if (e instanceof InsufficientCreditsError) throw new AttuneError("INSUFFICIENT_CREDITS", 402); throw e; }
       }
       lastMsgAt.set(key, Date.now());
       return emit({ hostId, sessionId: h.sessionId, type: "chat", userId, name: displayName.slice(0, 30), text: body });
@@ -291,7 +295,7 @@ export function createAttune(db: DB, ledger: Ledger, settings: Settings, deps: {
       if (el.hosts >= el.maxHosts) throw new AttuneError("HOST_LIMIT", 403, { maxHosts: el.maxHosts });
       const values = cleanHostInput(input, true, c);
       if (c.creationFeeCredits > 0) {
-        try { await ledger.hold(userId, c.creationFeeCredits, requestId, "attune_create"); }
+        try { if (!(await ledger.hold(userId, c.creationFeeCredits, requestId, "attune_create")).fresh) throw new AttuneError("DUPLICATE", 409); }
         catch (e) { if (e instanceof InsufficientCreditsError) throw new AttuneError("INSUFFICIENT_CREDITS", 402, { needed: e.needed }); throw e; }
       }
       try {

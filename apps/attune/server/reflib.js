@@ -13,7 +13,7 @@ const crypto = require('crypto');
 const { Readable } = require('stream');
 const { pipeline } = require('stream/promises');
 const { spawn, spawnSync } = require('child_process');
-const { db, all, get, run, now, J, setting, DATA_DIR } = require('./db');
+const { db, all, get, run, now, J, setting, seedFile, DATA_DIR } = require('./db');
 const { requireUser, requireAdmin, audit } = require('./auth');
 const D = require('./engine/refdata');
 
@@ -36,7 +36,7 @@ CREATE TABLE IF NOT EXISTS ref_links (id TEXT PRIMARY KEY, kind TEXT DEFAULT '',
 run("INSERT OR IGNORE INTO settings(key,value) VALUES('reflib_suggestive','0')"); // show items the source marks as suggestive (Shisei sexy / duo series)
 // default "go to the original site" links (galleries that do not allow bundling, plus extra sources)
 try {
-  const seed = J(fs.readFileSync(path.join(__dirname, 'data', 'ref-links.json'), 'utf8'), { links: [] }).links;
+  const seed = seedFile('ref-links.json', { links: [] }).links;
   seed.forEach((l, i) => run('INSERT OR IGNORE INTO ref_links(id,kind,gender,url,name,note,enabled,sort,custom) VALUES(?,?,?,?,?,?,1,?,0)',
     l.id, l.kind || '', l.gender || '', l.url, JSON.stringify(l.name || {}), JSON.stringify(l.note || {}), i));
 } catch (e) { console.error('ref-links seed', e.message); }
@@ -181,7 +181,7 @@ async function importPortraits() {
   job.step = 'portrait: index'; log('downloading portrait index…');
   const ja = Object.fromEntries((await getJson(PORTRAIT_RAW + 'data/portrait.json')).map((x) => [x.id, x]));
   const zh = await getJson(PORTRAIT_RAW + 'data/portrait-zh.json');
-  const I = J(fs.readFileSync(path.join(__dirname, 'data', 'portrait-i18n.json'), 'utf8'), {});
+  const I = seedFile('portrait-i18n.json', { LEN: {}, HAIR_EN: {}, SECTION: {} });
   job.total += zh.length; job.step = 'portrait: images';
   let i = 0, ok = 0, bad = 0;
   await pool(zh, 8, async (x) => {

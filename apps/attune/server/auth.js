@@ -80,7 +80,7 @@ function userFromReq(req) {
   const s = get('SELECT user_id,created_at FROM sessions WHERE token IN (?,?)', tokHash(t), t);
   if (!s) return null;
   if (now() - Number(s.created_at || 0) > SESSION_MS) { dropSession(t); return null; }
-  const u = get('SELECT id,email,name,role,status,lang,plan FROM users WHERE id=?', s.user_id);
+  const u = get('SELECT id,email,name,role,status,lang,plan,last_seen FROM users WHERE id=?', s.user_id);
   if (!u || u.status !== 'active') return null;
   return u;
 }
@@ -88,7 +88,7 @@ const requireUser = (req, res, next) => {
   const u = userFromReq(req);
   if (!u) return res.status(401).json({ error: 'unauthorized' });
   req.user = u;
-  run('UPDATE users SET last_seen=? WHERE id=?', now(), u.id);
+  if (now() - Number(u.last_seen || 0) > 60000) run('UPDATE users SET last_seen=? WHERE id=?', now(), u.id); // once a minute is enough
   next();
 };
 const requireAdmin = (req, res, next) => requireUser(req, res, () => {

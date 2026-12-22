@@ -4,11 +4,12 @@ const multer = require('multer');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
-const { all, get, run, now, J, setting, settingNum, balance, addCredits, spend, rate, DATA_DIR, resolutions, pickResolution } = require('./db');
+const { all, get, run, now, J, setting, settingNum, balance, addCredits, spend, refundPaid, retryRefunds, rate, DATA_DIR, resolutions, pickResolution } = require('./db');
 const { createUser, checkPass, hashPass, hasPass, newSession, dropSession, setSession, tokHash, requireUser, userFromReq, readToken, audit, SESSION_COOKIE } = require('./auth');
 const OA = require('./oauth');
 const ingest = require('./engine/ingest');
 const U = require('./uploads');
+const JB = require('./jobs');
 const { getRoom, dropRoom, DEFAULT_CONFIG, merge } = require('./engine/room');
 const kb = require('./engine/kb');
 const up = require('./engine/upstream');
@@ -205,34 +206,31 @@ r.delete('/clips/:id', requireUser, (req, res) => {
 });
 r.post('/characters/:id/clips/reorder', requireUser, (req, res) => {
   const c = own('characters', req.params.id, req.user.id); if (!c) return res.status(404).end();
-  (req.body.ids || []).forEach((id, i) => run('UPDATE clips SET sort=? WHERE id=? AND character_id=?', i, id, c.id));
+  (Array.isArray(req.body.ids) ? req.body.ids : []).slice(0, 1000).forEach((id, i) => run('UPDATE clips SET sort=? WHERE id=? AND character_id=?', i, id, c.id));
   refreshRoomsFor(c.id); res.json(charOut(c));
 });
 const nextSort = (cid) => (get('SELECT COALESCE(MAX(sort),0)+1 n FROM clips WHERE character_id=?', cid) || {}).n || 0;
 const cleanTag = (t) => String(t || 'idle').toLowerCase().trim().replace(/[^\p{L}\p{N}_-]+/gu, '_').slice(0, 30) || 'idle';
 
-// poll generating clips every 15 s
-setInterval(async () => {
-  for (const c of all("SELECT * FROM clips WHERE status='generating'")) {
+// poll generating clips every 15 s; give up (and refund) after an hour
+const late = (x) => now() - (x.created_at || 0) > 60 * 60000;
+const failClip = (id) => { if (run("UPDATE clips SET status='failed' WHERE id=? AND status IN ('submitting','generating')", id).changes) refundPaid('clip:' + id); };
+JB.poll('clips', async () => {
+  retryRefunds('clips', 'clip:');
+  for (const c of all("SELECT id FROM clips WHERE status='submitting' AND created_at<?", now() - 10 * 60000)) failClip(c.id); // the server stopped while submitting
+  await JB.each(all("SELECT * FROM clips WHERE status='generating'"), async (c) => {
     try {
       let s = { status: 'generating' };
       try { s = await up.videoPoll(J(c.job, {})); } catch { /* retry next round */ }
-      if (s.status !== 'ready' && c.created_at && now() - c.created_at > 60 * 60000) s = { status: 'failed' };
       if (s.status === 'ready' && s.url) {
-        const buf = Buffer.from(await (await fetch(s.url)).arrayBuffer());
-        const name = crypto.randomBytes(10).toString('hex') + '.mp4';
-        fs.writeFileSync(path.join(UP, name), buf);
-        run("UPDATE clips SET status='ready', file=? WHERE id=?", name, c.id);
+        let name;
+        try { name = await JB.saveResult(s.url, '.mp4'); } catch (e) { if (late(c)) failClip(c.id); return; } // try the download again next round
+        if (!run("UPDATE clips SET status='ready', file=? WHERE id=? AND status='generating'", name, c.id).changes) return fs.rmSync(path.join(UP, name), { force: true }); // deleted meanwhile
         refreshRoomsFor(c.character_id);
-      } else if (s.status === 'failed') {
-        run("UPDATE clips SET status='failed' WHERE id=?", c.id);
-        const paid = get('SELECT user_id, delta FROM ledger WHERE idem=?', 'clip:' + c.id); // refund a failed paid generation
-        if (paid) addCredits(paid.user_id, -paid.delta, 'refund', 'clip:' + c.id, 'refund:clip:' + c.id);
-      }
-      else if (now() - c.created_at > 30 * 60000) run("UPDATE clips SET status='failed' WHERE id=?", c.id);
-    } catch (e) { /* try again next round */ }
-  }
-}, Number(process.env.JOB_POLL_MS) || 15000).unref();
+      } else if (s.status === 'failed' || late(c)) failClip(c.id); // gives the credits back
+    } catch (e) { console.error('[clip]', c.id, e.message); /* try again next round */ }
+  });
+});
 
 function refreshRoomsFor(characterId) {
   for (const x of all('SELECT id FROM rooms WHERE character_id=?', characterId)) { const room = getRoom(x.id); if (room) room.reload(); }
@@ -308,7 +306,8 @@ const poseOut = (x) => {
 r.get('/poses', requireUser, (req, res) => res.json(all('SELECT * FROM poses WHERE user_id=? ORDER BY id DESC', req.user.id).map(poseOut)));
 async function saveImage(result) {
   const name = crypto.randomBytes(10).toString('hex') + '.png';
-  const buf = result.b64 ? Buffer.from(String(result.b64).replace(/^data:[^,]+,/, ''), 'base64') : Buffer.from(await (await fetch(result.url)).arrayBuffer());
+  const buf = result.b64 ? Buffer.from(String(result.b64).replace(/^data:[^,]+,/, ''), 'base64') : null;
+  if (!buf) return JB.saveResult(result.url, '.png');
   if (buf.length < 100) throw new Error('empty image');
   fs.writeFileSync(path.join(UP, name), buf);
   return name;
@@ -363,8 +362,7 @@ r.delete('/poses/:id', requireUser, (req, res) => {
   res.json({ ok: true });
 });
 // poll asynchronous image tasks; give up (and refund) after 15 minutes
-setInterval(async () => {
-  for (const pose of all("SELECT * FROM poses WHERE status='running'")) {
+JB.poll('poses', () => JB.each(all("SELECT * FROM poses WHERE status='running'"), async (pose) => {
     for (const [k, j] of Object.entries(J(pose.jobs, {}))) {
       if (j.status !== 'running') continue;
       if (!j.task_id) { if (now() - pose.created_at > 5 * 60000) await finishKind(pose, k, { status: 'failed', error: 'interrupted' }); continue; }
@@ -374,8 +372,7 @@ setInterval(async () => {
         else if (now() - pose.created_at > 15 * 60000) await finishKind(pose, k, { status: 'failed', error: 'timeout' });
       } catch { /* retry next round */ }
     }
-  }
-}, Number(process.env.JOB_POLL_MS) || 15000).unref();
+}));
 // pick the image of a saved pose for video generation
 const poseFile = (pose, kind) => (pose ? (kind === 'clay' ? pose.clay || pose.lineart : pose.lineart || pose.clay) : '');
 const jobUpload = U.guard(upload.fields([{ name: 'first_frame', maxCount: 1 }, { name: 'last_frame', maxCount: 1 }, { name: 'refs', maxCount: U.MAX_REFS }, { name: 'audio', maxCount: 1 }]));
@@ -410,7 +407,9 @@ r.post('/jobs/talking', requireUser, jobUpload, wrap(async (req, res) => {
   const a = req.files?.audio?.[0]; if (!a) return res.status(400).json({ error: 'file_required' });
   const ch = own('characters', req.body.character_id, req.user.id); if (!ch) return res.status(400).json({ error: 'character_required' });
   const img = primaryImage(ch.id); if (!img) return res.status(400).json({ error: 'images_required' });
-  const minutes = Math.max(1, Math.ceil((Number(req.body.duration) || 60) / 60));
+  // billed by the real length of the file; what the browser reports only counts when the server cannot read it
+  const seconds = await JB.mediaSeconds(a.path) || Number(req.body.duration) || 60;
+  const minutes = Math.max(1, Math.ceil(seconds / 60));
   const id = await startJob(req.user.id, 'talking', a.originalname, { character_id: ch.id, audio: a.filename, minutes },
     { audio_url: pub() + '/media/uploads/' + a.filename, image_url: pub() + '/media/uploads/' + img.file, duration: Number(req.body.duration) || 0 }, minutes * settingNum('credits_per_talking_minute'));
   res.json(jobOut(get('SELECT * FROM jobs WHERE id=?', id)));
@@ -434,24 +433,24 @@ r.post('/prompt/optimize', requireUser, wrap(async (req, res) => {
 r.get('/culture-presets', requireUser, (req, res) => res.json(culture.list()));
 
 // poll running jobs every 15 s
-setInterval(async () => {
-  run("UPDATE jobs SET status='failed', error='interrupted', finished_at=? WHERE status='queued' AND created_at<?", now(), now() - 10 * 60000); // submit never finished (e.g. restart); nothing was charged
-  for (const j of all("SELECT * FROM jobs WHERE status='running' AND kind NOT LIKE 'lora_%'")) { // LoRA jobs: server/lora.js
+function failJob(id, error) { // refunds whatever was charged for the job, once
+  if (run("UPDATE jobs SET status='failed', error=?, finished_at=? WHERE id=? AND status IN ('queued','running')", String(error || 'timeout').slice(0, 300), now(), id).changes) refundPaid('job:' + id);
+}
+JB.poll('jobs', async () => {
+  retryRefunds('jobs', 'job:');
+  for (const j of all("SELECT id FROM jobs WHERE status='queued' AND created_at<?", now() - 10 * 60000)) failJob(j.id, 'interrupted'); // submit never finished (e.g. restart)
+  await JB.each(all("SELECT * FROM jobs WHERE status='running' AND kind NOT LIKE 'lora_%'"), async (j) => { // LoRA jobs: server/lora.js
     let s = { status: 'generating' };
     try { s = await up.videoPoll(J(j.upstream, {})); } catch { /* network error: retry next round, but the timeout below still applies */ }
     try {
       if (s.status === 'ready' && s.url) {
-        const buf = Buffer.from(await (await fetch(s.url)).arrayBuffer());
-        const name = crypto.randomBytes(10).toString('hex') + '.mp4';
-        fs.writeFileSync(path.join(UP, name), buf);
-        run("UPDATE jobs SET status='done', result_file=?, finished_at=? WHERE id=?", name, now(), j.id);
-      } else if (s.status === 'failed' || now() - j.created_at > 60 * 60000) {
-        run("UPDATE jobs SET status='failed', error=?, finished_at=? WHERE id=? AND status='running'", String(s.error || 'timeout').slice(0, 300), now(), j.id);
-        if (j.cost) addCredits(j.user_id, j.cost, 'refund', 'job:' + j.id, 'refund:job:' + j.id); // refund failed jobs
-      }
-    } catch { /* retry next round */ }
-  }
-}, Number(process.env.JOB_POLL_MS) || 15000).unref();
+        let name;
+        try { name = await JB.saveResult(s.url, '.mp4'); } catch (e) { if (late(j)) failJob(j.id, e.message); return; } // try the download again next round
+        if (!run("UPDATE jobs SET status='done', result_file=?, finished_at=? WHERE id=? AND status='running'", name, now(), j.id).changes) fs.rmSync(path.join(UP, name), { force: true });
+      } else if (s.status === 'failed' || late(j)) failJob(j.id, s.error);
+    } catch (e) { console.error('[job]', j.id, e.message); /* retry next round */ }
+  });
+});
 
 // ---------------- knowledge bases ----------------
 async function pdfText(buf) {
@@ -483,14 +482,14 @@ async function fetchPublic(u, maxBytes = 5 * 1024 * 1024) {
     const res = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(15000), headers: { 'User-Agent': 'AttuneBot/1.0' } });
     if (res.status >= 300 && res.status < 400 && res.headers.get('location')) { url = new URL(res.headers.get('location'), url).href; continue; }
     if (!res.ok) throw Object.assign(new Error('fetch_failed'), { code: 400 });
-    const buf = Buffer.from(await res.arrayBuffer());
-    if (buf.length > maxBytes) throw Object.assign(new Error('too_large'), { code: 400 });
-    return buf.toString('utf8');
+    const parts = []; let size = 0; // stop reading at the limit instead of loading everything first
+    for await (const c of res.body || []) { size += c.length; if (size > maxBytes) throw Object.assign(new Error('too_large'), { code: 400 }); parts.push(c); }
+    return Buffer.concat(parts).toString('utf8');
   }
   throw Object.assign(new Error('invalid'), { code: 400 });
 }
 r.get('/kbs', requireUser, (req, res) => res.json(all('SELECT k.*, (SELECT COUNT(*) FROM kb_docs d WHERE d.kb_id=k.id) docs, (SELECT COUNT(*) FROM kb_gaps g WHERE g.kb_id=k.id) gaps FROM kbs k WHERE user_id=? ORDER BY id DESC', req.user.id)));
-r.post('/kbs', requireUser, (req, res) => { const x = run('INSERT INTO kbs(user_id,name,policy,created_at) VALUES(?,?,?,?)', req.user.id, req.body.name || 'Knowledge base', req.body.policy || 'kb_first', now()); res.json(get('SELECT * FROM kbs WHERE id=?', Number(x.lastInsertRowid))); });
+r.post('/kbs', requireUser, (req, res) => { const x = run('INSERT INTO kbs(user_id,name,policy,created_at) VALUES(?,?,?,?)', req.user.id, String(req.body.name || 'Knowledge base').slice(0, 80), String(req.body.policy || 'kb_first').slice(0, 20), now()); res.json(get('SELECT * FROM kbs WHERE id=?', Number(x.lastInsertRowid))); });
 r.get('/kbs/:id', requireUser, (req, res) => {
   const k = own('kbs', req.params.id, req.user.id); if (!k) return res.status(404).end();
   res.json({ ...k, docs: all('SELECT * FROM kb_docs WHERE kb_id=? ORDER BY id DESC', k.id), gaps: all('SELECT * FROM kb_gaps WHERE kb_id=? ORDER BY count DESC, id DESC LIMIT 50', k.id) });
@@ -533,7 +532,7 @@ r.get('/rooms', requireUser, (req, res) => res.json(all('SELECT * FROM rooms WHE
 r.post('/rooms', requireUser, (req, res) => {
   const c = own('characters', req.body.character_id, req.user.id); if (!c) return res.status(400).json({ error: 'character_required' });
   const id = rid();
-  run('INSERT INTO rooms(id,user_id,character_id,name,config,created_at) VALUES(?,?,?,?,?,?)', id, req.user.id, c.id, req.body.name || c.name, JSON.stringify({ lang: c.lang }), now());
+  run('INSERT INTO rooms(id,user_id,character_id,name,config,created_at) VALUES(?,?,?,?,?,?)', id, req.user.id, c.id, String(req.body.name || c.name).slice(0, 80), JSON.stringify({ lang: c.lang }), now());
   res.json(roomOut(get('SELECT * FROM rooms WHERE id=?', id)));
 });
 r.get('/rooms/:id', requireUser, (req, res) => { const x = own('rooms', req.params.id, req.user.id); x ? res.json(roomOut(x)) : res.status(404).end(); });
@@ -622,7 +621,7 @@ r.get('/widgets', requireUser, (req, res) => res.json(all('SELECT w.*, c.name ch
 r.post('/widgets', requireUser, (req, res) => {
   const c = own('characters', req.body.character_id, req.user.id); if (!c) return res.status(400).json({ error: 'character_required' });
   const id = rid();
-  run('INSERT INTO widgets(id,user_id,character_id,name,domains,created_at) VALUES(?,?,?,?,?,?)', id, req.user.id, c.id, req.body.name || c.name, req.body.domains || '', now());
+  run('INSERT INTO widgets(id,user_id,character_id,name,domains,created_at) VALUES(?,?,?,?,?,?)', id, req.user.id, c.id, String(req.body.name || c.name).slice(0, 80), String(req.body.domains || '').slice(0, 1000), now());
   res.json(get('SELECT * FROM widgets WHERE id=?', id));
 });
 r.delete('/widgets/:id', requireUser, (req, res) => { run('DELETE FROM widgets WHERE id=? AND user_id=?', req.params.id, req.user.id); res.json({ ok: true }); });

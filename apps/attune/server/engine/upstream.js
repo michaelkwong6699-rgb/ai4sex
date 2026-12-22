@@ -31,10 +31,13 @@ const authHeaders = (u) => {
 };
 const pick = (obj, p) => String(p || '').split('.').filter(Boolean).reduce((o, k) => (o == null ? o : o[k]), obj);
 
+// A provider that never answers must not block a request or the poll loop for ever
+const LLM_MS = 10 * 60000, TTS_MS = 60000, SUBMIT_MS = 2 * 60000, POLL_MS = 30000;
+
 // ---------------- LLM (OpenAI-compatible chat/completions, streaming) ----------------
 async function* llmStreamOne(u, messages, opts) {
   const res = await fetch(join(u.base_url, '/chat/completions'), {
-    method: 'POST', headers: authHeaders(u), signal: opts.signal,
+    method: 'POST', headers: authHeaders(u), signal: opts.signal ? AbortSignal.any([opts.signal, AbortSignal.timeout(LLM_MS)]) : AbortSignal.timeout(LLM_MS),
     body: JSON.stringify({ model: u.model, messages, stream: true, temperature: opts.temperature ?? 0.8, max_tokens: opts.max_tokens || 400 }),
   });
   if (!res.ok) throw new Error(`LLM HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
@@ -89,12 +92,17 @@ async function llmText(messages, opts = {}) {
 // Template mode (extra.body_template set) for other vendors, e.g. MiniMax T2A v2:
 //   vars {{text}} {{voice}} {{speed}} {{model}}; the audio is read from extra.audio_path (JSON) decoded by
 //   extra.audio_encoding = hex | base64 | url, or taken as raw bytes when audio_path is empty.
+async function fetchBytes(url, ms) {
+  const res = await fetch(url, { signal: AbortSignal.timeout(ms) });
+  if (!res.ok) throw new Error('download HTTP ' + res.status);
+  return Buffer.from(await res.arrayBuffer());
+}
 async function ttsAudio(u, text, voice, speed) {
   const extra = J(u.extra, {});
   const v = voice || extra.voice || 'alloy';
   const body = extra.body_template ? fillTemplate(extra.body_template, { text, voice: v, speed: speed || 1, model: u.model })
     : JSON.stringify({ model: u.model, voice: v, input: text, response_format: 'mp3', speed: speed || 1 });
-  const res = await fetch(join(u.base_url, extra.path || '/audio/speech'), { method: 'POST', headers: authHeaders(u), body });
+  const res = await fetch(join(u.base_url, extra.path || '/audio/speech'), { method: 'POST', headers: authHeaders(u), body, signal: AbortSignal.timeout(TTS_MS) });
   if (!res.ok) throw new Error('TTS HTTP ' + res.status);
   if (!extra.audio_path) return Buffer.from(await res.arrayBuffer());
   const data = await res.json();
@@ -102,7 +110,7 @@ async function ttsAudio(u, text, voice, speed) {
   const a = pick(data, extra.audio_path);
   if (!a) throw new Error('TTS: no audio in response');
   const enc = extra.audio_encoding || 'base64';
-  if (enc === 'url') return Buffer.from(await (await fetch(a)).arrayBuffer());
+  if (enc === 'url') return fetchBytes(a, TTS_MS);
   return Buffer.from(String(a), enc === 'hex' ? 'hex' : 'base64');
 }
 async function tts(text, { voice, speed, userId } = {}) {
@@ -143,7 +151,7 @@ async function music(prompt, seconds, { userId } = {}) {
         const data = await res.json(); const a = pick(data, extra.audio_path);
         if (!a) throw new Error('music: no audio in response');
         const enc = extra.audio_encoding || 'url';
-        buf = enc === 'url' ? Buffer.from(await (await fetch(a)).arrayBuffer()) : Buffer.from(String(a), enc === 'hex' ? 'hex' : 'base64');
+        buf = enc === 'url' ? await fetchBytes(a, 5 * 60000) : Buffer.from(String(a), enc === 'hex' ? 'hex' : 'base64');
       }
       if (buf.length < 1000) throw new Error('music: empty audio');
       logCall(u, userId, 1, Date.now() - t0, true);
@@ -202,18 +210,20 @@ async function templateSubmit(cap, vars, userId, opts = {}) {
   v.reference_video_urls = v.image_url ? [] : v.video_urls;
   const body = fillTemplate(tpl, v, x.items || {});
   const t0 = Date.now();
-  const res = await fetch(join(u.base_url, x.submit_path || (cap === 'talking' ? '/talking' : '/videos')), { method: 'POST', headers: authHeaders(u), body });
+  const res = await fetch(join(u.base_url, x.submit_path || (cap === 'talking' ? '/talking' : '/videos')), { method: 'POST', headers: authHeaders(u), body, signal: AbortSignal.timeout(SUBMIT_MS) });
   const data = await res.json().catch(() => ({}));
   logCall(u, userId, res.ok ? 1 : 0, Date.now() - t0, res.ok);
   if (!res.ok) throw new Error('submit failed: ' + JSON.stringify(data).slice(0, 200));
-  return { upstream_id: u.id, task_id: pick(data, x.task_id_path || 'id') };
+  const task = pick(data, x.task_id_path || 'id');
+  if (task === undefined || task === null || task === '') throw new Error('submit failed: no task id in the answer: ' + JSON.stringify(data).slice(0, 200));
+  return { upstream_id: u.id, task_id: task };
 }
 const videoSubmit = (vars, userId) => templateSubmit('video', vars, userId);
 async function videoPoll(job) {
   const u = get('SELECT * FROM upstreams WHERE id=?', job.upstream_id);
   if (!u) return { status: 'failed', error: 'upstream removed' };
   const x = J(u.extra, {});
-  const res = await fetch(join(u.base_url, (x.poll_path || '/videos/{{id}}').replace('{{id}}', job.task_id)), { headers: authHeaders(u) });
+  const res = await fetch(join(u.base_url, (x.poll_path || '/videos/{{id}}').replace('{{id}}', job.task_id)), { headers: authHeaders(u), signal: AbortSignal.timeout(POLL_MS) });
   const data = await res.json().catch(() => ({}));
   const st = String(pick(data, x.status_path || 'status') || '').toLowerCase();
   const okVals = (x.success_values || 'succeeded,success,completed,done').split(',');
@@ -258,7 +268,7 @@ async function imagePoll(job) {
   const u = get('SELECT * FROM upstreams WHERE id=?', job.upstream_id);
   if (!u) return { status: 'failed', error: 'upstream removed' };
   const x = J(u.extra, {});
-  const res = await fetch(join(u.base_url, (x.poll_path || '/images/{{id}}').replace('{{id}}', job.task_id)), { headers: authHeaders(u) });
+  const res = await fetch(join(u.base_url, (x.poll_path || '/images/{{id}}').replace('{{id}}', job.task_id)), { headers: authHeaders(u), signal: AbortSignal.timeout(POLL_MS) });
   const data = await res.json().catch(() => ({}));
   const st = String(pick(data, x.status_path || 'status') || '').toLowerCase();
   const okVals = (x.success_values || 'succeeded,success,completed,done').split(',');
@@ -280,11 +290,11 @@ async function testUpstream(u) {
     if (u.capability === 'tts') {
       const x = J(u.extra, {});
       const res = await fetch(join(u.base_url, x.path || '/audio/speech'), { method: 'POST', headers: authHeaders(u),
-        body: JSON.stringify({ model: u.model, voice: x.voice || 'alloy', input: 'Hello', response_format: 'mp3' }) });
+        body: JSON.stringify({ model: u.model, voice: x.voice || 'alloy', input: 'Hello', response_format: 'mp3' }), signal: AbortSignal.timeout(TTS_MS) });
       if (!res.ok) throw new Error('HTTP ' + res.status);
       return { ok: true, ms: Date.now() - t0, sample: (await res.arrayBuffer()).byteLength + ' bytes audio' };
     }
-    const res = await fetch(u.base_url, { method: 'GET', headers: authHeaders(u) });
+    const res = await fetch(u.base_url, { method: 'GET', headers: authHeaders(u), signal: AbortSignal.timeout(POLL_MS) });
     return { ok: res.status < 500, ms: Date.now() - t0, sample: 'HTTP ' + res.status };
   } catch (e) {
     return { ok: false, ms: Date.now() - t0, error: String(e.message || e).slice(0, 300) };

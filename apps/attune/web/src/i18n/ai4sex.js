@@ -69,13 +69,4 @@ const fr = {
   'err.managed_by_ai4sex': 'Géré sur Ai4Sex', 'err.use_ai4sex_login': 'Connectez-vous via Ai4Sex', 'err.insufficient_purchased_credits': 'Les cadeaux utilisent uniquement les crédits achetés. Rechargez d’abord',
   'err.self_gift_not_allowed': 'Impossible d’offrir un cadeau à votre propre salon', 'err.members_only': 'Connectez-vous avec votre compte Ai4Sex pour offrir un cadeau', 'err.billing_unavailable': 'Service de crédits momentanément indisponible', 'err.account_inactive': 'Compte désactivé',
 };
-// 嵌入 Ai4Sex 时(服务器在页面里放了 window.__AI4LIVE__),品牌名显示为子品牌 Ai4Live
-const LIVE_TAGLINE = {
-  zh: 'Ai4Sex 的 AI 数字人直播', en: 'AI live hosts by Ai4Sex', ms: 'Hos siaran langsung AI oleh Ai4Sex', id: 'Host live AI dari Ai4Sex', vi: 'Người dẫn livestream AI của Ai4Sex',
-  th: 'โฮสต์ไลฟ์ AI โดย Ai4Sex', ja: 'Ai4Sex の AI ライブ配信', ko: 'Ai4Sex의 AI 라이브 호스트', es: 'Presentadores IA en directo de Ai4Sex', fr: 'Animateurs IA en direct par Ai4Sex',
-};
-const ALL = { zh, en, ms, id, vi, th, ja, ko, es, fr };
-if (typeof window !== 'undefined' && window.__AI4LIVE__) {
-  for (const [k, d] of Object.entries(ALL)) Object.assign(d, { 'brand.name': 'Ai4Live', 'brand.full': 'Ai4Live · Ai4Sex', 'brand.tagline': LIVE_TAGLINE[k] });
-}
-export default ALL;
+export default { zh, en, ms, id, vi, th, ja, ko, es, fr };

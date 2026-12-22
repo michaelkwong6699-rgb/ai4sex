@@ -66,29 +66,34 @@ export async function buildApp(core: Core, cfg: ApiConfig) {
     genReqId: () => crypto.randomUUID(),
   });
   await app.register(cookie);
-  // 限流:每个登录会话(没登录按真实 IP)每分钟 300 次。按会话计数,避免手机运营商共用 IP(CGNAT)时多个用户互相挤占。
+  // 限流:每个登录用户(没登录按真实 IP)每分钟 300 次。按用户计数,避免手机运营商共用 IP(CGNAT)时多个用户互相挤占。
   // 知音服务器的内部调用(带共享密钥)不限流。
   const rateKey = (req: FastifyRequest) => {
-    const sid = /(?:^|;\s*)a?sid=([^;]{16,})/.exec(req.headers.cookie ?? "")?.[1];
-    if (sid) return "s:" + crypto.createHash("sha256").update(sid).digest("hex").slice(0, 24);
-    const cf = cfg.behindVercel ? undefined : req.headers["cf-connecting-ip"];
+    // 只认签名正确的登录:否则每次随便换个假 cookie 就能绕过限流(例如无限次猜密码)
+    for (const [, name, value] of (req.headers.cookie ?? "").matchAll(/(?:^|;\s*)(a?sid)=([\w.%-]{16,})/g)) {
+      const p = verify<{ uid?: string; aid?: string }>(`${cfg.sessionSecret}:${name === "sid" ? "user" : "admin"}`, value);
+      if (p) return `s:${p.uid ?? p.aid}`;
+    }
+    const cf = cfg.behindVercel ? req.headers["x-real-ip"] : req.headers["cf-connecting-ip"];
     return "ip:" + (typeof cf === "string" && cf ? cf : req.ip);
   };
   await app.register(rateLimit, { max: 300, timeWindow: "1 minute", keyGenerator: rateKey, allowList: (req) => req.url.startsWith("/internal/attune/") && !!cfg.attune && safeEqual(String(req.headers["x-attune-bridge"] ?? ""), cfg.attune.secret) });
+  // 文件名随机、内容不变:浏览器存 30 天;private = 中间的 CDN 不留副本
+  const mediaCache = "private, max-age=2592000, immutable";
   if (cfg.mediaRemoteUrl) {
     // 无固定硬盘的平台:本函数实例上有文件就直接发,没有就跳转到远程副本
-    await app.register(fastifyStatic, { root: cfg.mediaDir, prefix: "/media/", decorateReply: true, serve: false });
+    await app.register(fastifyStatic, { root: cfg.mediaDir, prefix: "/media/", decorateReply: true, serve: false, cacheControl: false });
     app.get<{ Params: { name: string } }>("/media/:name", async (req, reply) => {
       const name = path.basename(req.params.name);
-      if (fs.existsSync(path.join(cfg.mediaDir, name))) return reply.sendFile(name, cfg.mediaDir);
+      if (fs.existsSync(path.join(cfg.mediaDir, name))) return reply.header("cache-control", mediaCache).sendFile(name, cfg.mediaDir);
       const url = cfg.mediaRemoteUrl!(name);
       if (!url) return reply.code(404).send({ error: "NOT_FOUND" });
-      return reply.header("cache-control", "public, max-age=3600").redirect(url, 302);
+      return reply.header("cache-control", "private, max-age=3600").redirect(url, 302);
     });
   } else {
-    await app.register(fastifyStatic, { root: cfg.mediaDir, prefix: "/media/", decorateReply: false });
+    await app.register(fastifyStatic, { root: cfg.mediaDir, prefix: "/media/", decorateReply: false, cacheControl: false, setHeaders: (res) => { res.header("cache-control", mediaCache); } });
   }
-  await app.register(fastifyStatic, { root: cfg.staticDir, prefix: "/static/", decorateReply: false });
+  await app.register(fastifyStatic, { root: cfg.staticDir, prefix: "/static/", decorateReply: false, maxAge: "1d" });
 
   // 真实用户 IP:优先 Cloudflare 提供的 cf-connecting-ip(源站只允许 Cloudflare 访问时不可伪造)
   app.addHook("onRequest", async (req) => {

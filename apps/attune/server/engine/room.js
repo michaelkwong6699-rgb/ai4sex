@@ -113,17 +113,19 @@ class Room {
 
   // ---------- lifecycle ----------
   start() {
-    run("UPDATE rooms SET status='live', started_at=? WHERE id=?", now(), this.id);
+    if (this.billTimer) return; // already live: a second start would bill every minute twice
+    if (!this.live) run("UPDATE rooms SET status='live', started_at=? WHERE id=?", now(), this.id); // live without a timer = resuming after a restart
     this.reload();
     this.lastSpoke = now();
-    this.liveMinute = 0;
+    this.liveMinute = Math.max(0, Math.floor((now() - (this.row.started_at || now())) / 60000)); // a minute paid before the restart is not charged again
     this.chargeMinute();
+    if (!this.live) return; // no credits left
     this.billTimer = setInterval(() => this.chargeMinute(), 60000);
     this.feed({ type: 'state', live: true });
   }
   stop(reason = '') {
     run("UPDATE rooms SET status='idle' WHERE id=?", this.id);
-    clearInterval(this.billTimer);
+    clearInterval(this.billTimer); this.billTimer = null;
     this.interrupt();
     this.queue = [];
     this.reload();
@@ -142,6 +144,8 @@ class Room {
     if (!this.live && !['operator_say', 'operator_ask'].includes(ev.type)) return { ok: false, error: 'not_live' };
     const e = { platform: 'site', type: 'comment', name: 'guest', text: '', ...ev, ts: now() };
     e.name = String(e.name).slice(0, 40) || 'guest';
+    e.text = String(e.text ?? '').slice(0, 1000);
+    if (e.gift != null) e.gift = String(e.gift).slice(0, 80);
     if (e.type === 'comment' || e.type === 'operator_ask') Object.assign(e, nlu.understand(e.text, { terms: this.terms, commands: this.config.commands }));
     if (e.type === 'comment' && this.config.music.enabled && e.category !== 'unsafe' && e.category !== 'spam') { const song = this.findSong(e.corrected); if (song) { e.category = 'song'; e.song = song; } }
     if (e.type === 'enter') {

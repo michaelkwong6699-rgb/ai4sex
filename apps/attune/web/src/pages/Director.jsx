@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { AssetPicker } from './Assets.jsx';
 import { api, post, put, del, useT, useSession, useLoad, useErr, toast, Field, Modal, Icon, fmtTime, fmtNum, Disclaimer, checkRefs, RefQuota, RefMedia, REF_ACCEPT } from '../lib.jsx';
-import { LANGS } from '../i18n/dict.js';
+import { LANGS } from '../i18n/langs.js';
 import { PosePicker } from './Pose.jsx';
 import { RefPickTile } from './RefLib.jsx';
 import { PromptButton, CastSelect } from './Prompts.jsx';

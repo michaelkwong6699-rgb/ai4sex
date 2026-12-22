@@ -89,7 +89,7 @@ export default function Home() {
               {c.featured && <span className="absolute start-2 top-2 rounded-full bg-rose-500 px-2 py-0.5 text-xs font-semibold">🔥 {t("badge_hot")}</span>}
               {memBadge(c.slug)}
               <div className="p-3">
-                <div className="font-semibold">{c.name}{c.age ? <span className="ms-2 text-sm font-normal text-white/50">{t("age_n", { n: c.age })}</span> : null}</div>
+                <div className="font-semibold">{c.name}{c.age ? <span className="ms-2 inline-block text-sm font-normal text-white/50">{t("age_n", { n: c.age })}</span> : null}</div>
                 <div className="line-clamp-2 text-xs text-white/60">{c.tagline}</div>
                 <div className="mt-2 text-xs text-rose-300">{t("start_chat")} →</div>
               </div>

@@ -91,11 +91,16 @@ export async function createRuntime(opts: { here?: string } = {}) {
       for (const x of r.reminders) if (await bot?.notifyMemory(x).catch(() => false)) sent++;
       if (r.reset || r.reminders.length || r.purged) console.log(`[memory] reset ${r.reset}, reminded ${sent}/${r.reminders.length}, purged ${r.purged}`);
     }),
+    /** 退还生成途中服务中断、超过 15 分钟没人处理的预扣积分(10 分钟) */
+    interrupted: guard("interrupted", async () => {
+      const n = await core.chat.refundInterrupted();
+      if (n) console.log(`[ledger] 退还了 ${n} 笔中断的预扣`);
+    }),
     /** 每小时:过期奖励积分、预扣自动确认、佣金释放、每月评级、对账 */
     hourly: guard("hourly", async () => {
-      await core.ledger.expireRewards();
-      await core.attuneBridge.autoConfirm();
-      await core.affiliate.releaseAll();
+      // 各步互不影响:一步出错,后面的照做
+      for (const step of [() => core.ledger.expireRewards(), () => core.attuneBridge.autoConfirm(), () => core.affiliate.releaseAll()])
+        await Promise.resolve().then(step).catch((e: unknown) => app.log.error(e));
       const now = new Date();
       const ov = await core.admin.affiliateOverview();
       const last = ov.lastRatedAt ? new Date(ov.lastRatedAt) : null;

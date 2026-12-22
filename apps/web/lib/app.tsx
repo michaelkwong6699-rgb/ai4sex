@@ -1,6 +1,6 @@
 "use client";
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
-import { DICTS, RTL, detectLocale, type DictKey, type Locale } from "./dict";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { EN, LOAD, LOCALES, RTL, detectLocale, type DictKey, type Locale } from "./dict";
 import { api } from "./api";
 
 export interface Me {
@@ -30,17 +30,25 @@ function readCookie(name: string) {
 }
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
-  const [locale, setLocaleState] = useState<Locale>("en");
+  const [{ locale, dict }, setLang] = useState<{ locale: Locale; dict: Partial<typeof EN> }>({ locale: "en", dict: EN });
   const [me, setMe] = useState<Me | null>(null);
   const [config, setConfig] = useState<Config | null>(null);
   const [ready, setReady] = useState(false);
   const [blocked, setBlocked] = useState(false);
 
+  // 先加载文字再切换,不会闪一下别的语言;连点几次时以最后一次为准;加载失败就留在原来的语言
+  const wanted = useRef<Locale>("en");
+  const applyLocale = useCallback(async (l: Locale) => {
+    wanted.current = l;
+    const dict = l === "en" ? EN : await LOAD[l]().then((m) => m.default, () => null);
+    if (dict && wanted.current === l) setLang({ locale: l, dict });
+  }, []);
+
   const setLocale = useCallback((l: Locale) => {
-    setLocaleState(l);
+    applyLocale(l);
     document.cookie = `locale=${l}; path=/; max-age=31536000; samesite=lax`;
     if (me) api("/api/me", { method: "PATCH", body: { locale: l } }).catch(() => {});
-  }, [me]);
+  }, [me, applyLocale]);
 
   useEffect(() => {
     document.documentElement.lang = locale;
@@ -53,18 +61,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setConfig(c);
       setMe(m.user);
       const saved = readCookie("locale") as Locale | undefined;
-      setLocaleState(m.user?.locale ?? (saved && DICTS[saved] ? saved : detectLocale(navigator.language)));
+      await applyLocale(m.user?.locale ?? (saved && LOCALES.includes(saved) ? saved : detectLocale(navigator.language)));
     } catch (e: any) {
-      if (e?.status === 451) { setBlocked(true); setLocaleState(detectLocale(navigator.language)); }
+      if (e?.status === 451) { setBlocked(true); await applyLocale(detectLocale(navigator.language)); }
     } finally {
       setReady(true);
     }
-  }, []);
+  }, [applyLocale]);
 
   useEffect(() => { refresh(); }, [refresh]);
 
   const t = useCallback((k: DictKey, v: Record<string, string | number> = {}) =>
-    (DICTS[locale][k] ?? DICTS.en[k] ?? k).replace(/\{(\w+)\}/g, (_, x) => String(v[x] ?? "")), [locale]);
+    (dict[k] ?? EN[k] ?? k).replace(/\{(\w+)\}/g, (_, x) => String(v[x] ?? "")), [dict]);
 
   const value = useMemo<Ctx>(() => ({
     locale, setLocale, t, me, config, ready, refresh, blocked,

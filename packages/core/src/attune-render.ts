@@ -10,7 +10,7 @@ import { InsufficientCreditsError } from "./ledger.js";
 import type { Settings } from "./settings.js";
 import type { AvatarVideoProvider, TtsProvider } from "./media-providers.js";
 import { estimateSpeechSeconds } from "./media-providers.js";
-import { ProviderError } from "./providers.js";
+import { ProviderError, download } from "./providers.js";
 
 /**
  * 知音 Attune 的语音 / 口型视频渲染。
@@ -27,6 +27,8 @@ export function createRenderer(db: DB, ledger: Ledger, settings: Settings, deps:
   tts: TtsProvider; avatar: AvatarVideoProvider;
   saveMedia: (data: Buffer, mime: string) => Promise<{ url: string; file: string }>;
   resolveLocal: (url: string) => string | null;
+  /** 本机没有这个文件时,从远程副本取回来;返回最后有没有 */
+  hydrate?: (file: string) => Promise<boolean>;
 }) {
   const cfg = () => settings.get("render");
   const versions = new Map<string, number>(); // hostId → 渲染进度版本号(观众端据此刷新直播间)
@@ -50,15 +52,14 @@ export function createRenderer(db: DB, ledger: Ledger, settings: Settings, deps:
   }
 
   /** 把一个本地或远程地址变成本地文件路径(远程的先下载到临时目录) */
-  async function localFile(url: string) {
+  async function localFile(url: string, remote: boolean) {
     if (!url) return null;
     const p = deps.resolveLocal(url);
-    if (p && fs.existsSync(p)) return { file: p, temp: false };
-    if (/^https?:/.test(url)) {
-      const res = await fetch(url);
-      if (!res.ok) return null;
+    if (p && (deps.hydrate ? await deps.hydrate(p) : fs.existsSync(p))) return { file: p, temp: false };
+    if (remote && /^https?:/.test(url)) {
+      const data = await download(url);
       const f = path.join(os.tmpdir(), `ai4sex-${crypto.randomUUID()}${path.extname(new URL(url).pathname) || ".jpg"}`);
-      fs.writeFileSync(f, Buffer.from(await res.arrayBuffer()));
+      fs.writeFileSync(f, data);
       return { file: f, temp: true };
     }
     return null;
@@ -112,7 +113,7 @@ export function createRenderer(db: DB, ledger: Ledger, settings: Settings, deps:
       bump(row.hostId);
     };
     if ((row.audioMs ?? 0) > c.maxVideoSegmentSec * 1000) return finish("TOO_LONG");
-    const img = await localFile(row.avatarUrl).catch(() => null);
+    const img = await localFile(row.avatarUrl, !row.ownerId).catch(() => null); // 用户主播只用本站图片:不替用户去抓任意网址(可能指向内网)
     const audio = row.audioUrl ? deps.resolveLocal(row.audioUrl) : null;
     if (!img) return finish("NO_AVATAR");
     if (!audio || !fs.existsSync(audio)) return finish("NO_AUDIO");

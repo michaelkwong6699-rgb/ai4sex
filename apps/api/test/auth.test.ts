@@ -309,3 +309,15 @@ describe("忘记密码 / 重设密码", () => {
     await app.inject({ method: "PUT", url: "/admin-api/settings/auth", payload: { value: s }, cookies: adm });
   });
 });
+
+describe("限流", () => {
+  it("每次换一个假登录 cookie 也绕不过登录次数限制", async () => {
+    const ip = nextIp();
+    const codes: number[] = [];
+    for (let i = 0; i < 14; i++) {
+      const r = await app.inject({ method: "POST", url: "/api/auth/login", payload: { email: "nobody@t.io", password: "Wrong1234", captchaToken: "dev-pass" }, cookies: { sid: `fake-session-number-${i}-aaaaaaaa` }, headers: { "cf-connecting-ip": ip } });
+      codes.push(r.statusCode);
+    }
+    expect(codes.slice(10)).toEqual([429, 429, 429, 429]);
+  });
+});

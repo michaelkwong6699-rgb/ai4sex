@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, post, put, del, useT, useLoad, useErr, toast, Switch, Field, Modal, Drawer, Icon, fmtTime, fmtNum } from '../lib.jsx';
-import { LANGS } from '../i18n/dict.js';
+import { LANGS } from '../i18n/langs.js';
 import { PRESETS } from '../presets.js';
 
 const PageHead = ({ title, sub, children }) => <div className="page-head"><div><h1>{title}</h1>{sub && <p>{sub}</p>}</div><div className="row">{children}</div></div>;

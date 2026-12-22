@@ -8,7 +8,7 @@ fs.mkdirSync(path.join(DATA_DIR, 'uploads'), { recursive: true });
 fs.mkdirSync(path.join(DATA_DIR, 'audio'), { recursive: true });
 
 const db = new DatabaseSync(path.join(DATA_DIR, 'app.db'));
-db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
+db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS users (
@@ -90,9 +90,16 @@ for (const sql of ["ALTER TABLE poses ADD COLUMN lineart TEXT DEFAULT ''", "ALTE
 const now = () => Date.now();
 // undefined / objects from a malformed request body become NULL / text instead of a 500 "cannot be bound" error
 const bind = (p) => p.map((v) => (v === undefined ? null : v !== null && typeof v === 'object' && !ArrayBuffer.isView(v) ? JSON.stringify(v) : typeof v === 'boolean' ? Number(v) : v));
-const all = (sql, ...p) => db.prepare(sql).all(...bind(p));
-const get = (sql, ...p) => db.prepare(sql).get(...bind(p));
-const run = (sql, ...p) => db.prepare(sql).run(...bind(p));
+// compiled statements are kept: compiling the SQL again on every call cost more than running it
+const stmts = new Map();
+function stmt(sql) {
+  let s = stmts.get(sql);
+  if (!s) { s = db.prepare(sql); if (stmts.size >= 1000) stmts.delete(stmts.keys().next().value); stmts.set(sql, s); }
+  return s;
+}
+const all = (sql, ...p) => stmt(sql).all(...bind(p));
+const get = (sql, ...p) => stmt(sql).get(...bind(p));
+const run = (sql, ...p) => stmt(sql).run(...bind(p));
 const J = (s, d) => { try { return s ? JSON.parse(s) : d; } catch { return d; } };
 
 const DEFAULT_SETTINGS = {
@@ -203,6 +210,13 @@ CREATE INDEX IF NOT EXISTS idx_audit_time ON audit(created_at);
 // secret for signed, short-lived links that let upstream models fetch library originals (users only ever see watermarked previews)
 if (!get("SELECT value FROM settings WHERE key='lib_secret'")) run("INSERT INTO settings(key,value) VALUES('lib_secret',?)", require('crypto').randomBytes(24).toString('hex'));
 
+// Built-in lists (server/data/*.json: prompt library, LoRA skills, gallery links) are not shipped with the public source.
+// Without them the server still starts; the matching pages are simply empty until an admin adds entries.
+function seedFile(name, fallback) {
+  try { return { ...fallback, ...JSON.parse(fs.readFileSync(path.join(__dirname, 'data', name), 'utf8')) }; }
+  catch (e) { console.warn(e.code === 'ENOENT' ? `[seed] server/data/${name} not found: starting without this built-in list` : `[seed] server/data/${name}: ${e.message}`); return fallback; }
+}
+
 const setting = (k) => (get('SELECT value FROM settings WHERE key=?', k) || {}).value ?? DEFAULT_SETTINGS[k];
 const settingNum = (k) => Number(setting(k)) || 0;
 
@@ -237,16 +251,30 @@ function addCredits(userId, delta, reason, ref = '', idem = null) {
 // Charge credits only if the balance covers it. Check and write happen in one synchronous step (node:sqlite is
 // synchronous and Node runs one request at a time between awaits), so parallel requests cannot both spend the same credits.
 // Call it BEFORE any await (upstream call); refund with addCredits(user, cost, 'refund', ref, 'refund:' + idem) if the work fails.
+// Goes through module.exports, so a build that swaps balance/addCredits (e.g. an outside ledger) charges and refunds there too.
 function spend(userId, cost, reason, ref, idem) {
   cost = Math.round(Number(cost) || 0);
   if (cost <= 0) return true;
-  // Go through module.exports so that, with the Ai4Sex bridge on, the charge lands in the Ai4Sex ledger (bridge-credits.js),
-  // which also refuses an overdraft itself (HTTP 402).
   const m = module.exports;
   if (m.balance(userId) < cost) { const e = new Error('insufficient_credits'); e.code = 402; throw e; }
   return m.addCredits(userId, -cost, reason, ref, idem);
 }
 
-module.exports = { db, all, get, run, now, J, setting, settingNum, balance, addCredits, spend, rate, DATA_DIR, PRICING, CARD_DENOMS, resolutions, pickResolution };
+// Give back what was charged under this idempotency key: nothing if it was never charged, never more than once.
+function refundPaid(idem) {
+  const paid = get('SELECT user_id, delta, ref FROM ledger WHERE idem=? AND delta<0', idem);
+  return paid ? module.exports.addCredits(paid.user_id, -paid.delta, 'refund', paid.ref, 'refund:' + idem) : false;
+}
+// Failed work of the last day that was charged but never given back (the refund itself failed): try again.
+function retryRefunds(table, prefix) {
+  const time = table === 'jobs' ? 'finished_at' : 'created_at';
+  const due = all(`SELECT '${prefix}'||x.id idem FROM ${table} x WHERE x.status='failed' AND x.${time}>?
+    AND EXISTS (SELECT 1 FROM ledger WHERE idem='${prefix}'||x.id AND delta<0)
+    AND NOT EXISTS (SELECT 1 FROM ledger WHERE idem='refund:${prefix}'||x.id)`, now() - 24 * 3600000);
+  for (const d of due) refundPaid(d.idem);
+  return due.length;
+}
+
+module.exports = { db, all, get, run, now, J, setting, settingNum, balance, addCredits, spend, refundPaid, retryRefunds, rate, seedFile, DATA_DIR, PRICING, CARD_DENOMS, resolutions, pickResolution };
 // [Ai4Sex 桥接] 设置了 AI4SEX_BRIDGE_URL 时,积分改记到 Ai4Sex 的账本(见 bridge-credits.js)
 if (process.env.AI4SEX_BRIDGE_URL) Object.assign(module.exports, require('./bridge-credits')(module.exports));

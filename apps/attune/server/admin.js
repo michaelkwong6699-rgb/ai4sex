@@ -62,12 +62,14 @@ r.get('/users', (req, res) => {
   const q = '%' + String(req.query.q || '').slice(0, 100) + '%';
   const page = Math.max(0, Math.floor(Number(req.query.page) || 0));
   const rows = all(`SELECT id,email,name,role,status,lang,region,plan,tags,source,created_at,last_seen FROM users WHERE (email LIKE ? OR name LIKE ?) ORDER BY id DESC LIMIT 300 OFFSET ?`, q, q, page * 300);
+  const ids = JSON.stringify(rows.map((u) => u.id)); // two totals for the whole page instead of three queries per user
+  const credits = new Map(all('SELECT user_id, SUM(delta) bal, SUM(CASE WHEN delta<0 THEN -delta ELSE 0 END) spent FROM ledger WHERE user_id IN (SELECT value FROM json_each(?)) GROUP BY user_id', ids).map((x) => [x.user_id, x]));
+  const orders = new Map(all("SELECT user_id, SUM(amount) v FROM orders WHERE status='confirmed' AND user_id IN (SELECT value FROM json_each(?)) GROUP BY user_id", ids).map((x) => [x.user_id, x.v]));
   res.json(rows.map((u) => {
-    const spent = -(get("SELECT COALESCE(SUM(delta),0) v FROM ledger WHERE user_id=? AND delta<0", u.id).v);
-    const paid = get("SELECT COALESCE(SUM(amount),0) v FROM orders WHERE user_id=? AND status='confirmed'", u.id).v;
+    const { bal = 0, spent = 0 } = credits.get(u.id) || {}; const paid = orders.get(u.id) || 0;
     const inactiveDays = (now() - (u.last_seen || u.created_at)) / 864e5;
     const segment = paid >= 100 ? 'vip' : inactiveDays > 30 ? 'dormant' : inactiveDays > 14 && paid > 0 ? 'at_risk' : now() - u.created_at < 7 * 864e5 ? 'new' : 'active';
-    return { ...u, tags: J(u.tags, []), balance: balance(u.id), spent, paid, segment };
+    return { ...u, tags: J(u.tags, []), balance: bal, spent, paid, segment };
   }));
 });
 r.get('/users/:id', (req, res) => {

@@ -69,6 +69,7 @@ async function cronTick(rt: Runtime) {
   await rt.fastTicks();
   await rt.ticks.attuneBilling();
   await rt.ticks.memory();
+  await rt.ticks.interrupted();
   if (minute < 5) await rt.ticks.hourly();
 }
 

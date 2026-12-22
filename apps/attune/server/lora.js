@@ -9,12 +9,13 @@ const multer = require('multer');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { db, all, get, run, now, J, setting, settingNum, balance, addCredits, spend, DATA_DIR } = require('./db');
+const { db, all, get, run, now, J, setting, settingNum, balance, addCredits, spend, seedFile, DATA_DIR } = require('./db');
 const { requireUser, requireAdmin, audit, decrypt } = require('./auth');
 const U = require('./uploads');
+const JB = require('./jobs');
 
 const UP = path.join(DATA_DIR, 'uploads');
-const SEED = J(fs.readFileSync(path.join(__dirname, 'data', 'lora-skills.json'), 'utf8'), { skills: [], endpoints: {}, groups: {} });
+const SEED = seedFile('lora-skills.json', { skills: [], endpoints: {}, groups: {} });
 const N = (zh, en, ja, ko) => ({ zh, en, ja, ko });
 const ENDPOINTS = {
   'fal-ai/qwen-image-edit-2511/lora': { kind: 'image', label: 'Qwen Image Edit 2511 + LoRA', max_loras: 3, images: 'image_urls', max_images: 3 },
@@ -200,7 +201,7 @@ r.post('/run', U.guard(upload.array('images', 3)), wrap(async (req, res) => {
 
 // poll LoRA jobs (the generic job poller skips kind lora_*)
 async function pollOnce() {
-  for (const j of all("SELECT * FROM jobs WHERE status='running' AND kind LIKE 'lora_%'")) {
+  await JB.each(all("SELECT * FROM jobs WHERE status='running' AND kind LIKE 'lora_%'"), async (j) => {
     let s = { status: 'running' };
     try { s = await falPoll(J(j.upstream, {})); } catch { /* retry next round */ }
     try {
@@ -217,9 +218,9 @@ async function pollOnce() {
           addCredits(j.user_id, j.cost, 'refund', 'job:' + j.id, 'refund:job:' + j.id);
       }
     } catch { /* retry next round */ }
-  }
+  });
 }
-setInterval(pollOnce, Number(process.env.JOB_POLL_MS) || 15000).unref();
+JB.poll('lora', pollOnce);
 
 // ---------- admin API (/api/admin/lora) ----------
 const admin = express.Router();
