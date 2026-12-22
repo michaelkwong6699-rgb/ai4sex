@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
  * 上游 AI 适配层(CLAUDE.md 硬规则 11–13)。
  * - mock:本地模拟,不花钱,用于开发和测试
  * - minimax:MiniMax 官方 API(拿到 key 后在 .env 设置 PROVIDER_CHAT=minimax / PROVIDER_IMAGE=minimax)
+ * - venice / cottoken:聊天(PROVIDER_CHAT=venice + VENICE_API_KEY);PROVIDER_CHAT_BACKUP=cottoken 时主用出错自动换备用
  * 模拟模式下,消息里包含 #fail / #timeout / #blocked 可以故意触发失败,用来验证"自动退还积分"。
  */
 
@@ -125,16 +126,18 @@ async function postJson(url: string, key: string, body: unknown, timeoutMs: numb
   }
 }
 
+const LANG: Record<string, string> = { en: "English", es: "Spanish", ar: "Arabic", hi: "Hindi", ja: "Japanese", ko: "Korean", "zh-CN": "Simplified Chinese (Mandarin)", "zh-TW": "Traditional Chinese (Mandarin)", yue: "Cantonese (written colloquial Cantonese, traditional characters)" };
+/** 系统提示词:人设 + 角色名 + 回复语言 + 用户称呼 */
+const chatSystem = (input: ChatInput) => `${input.persona}\nYou are ${input.characterName}. Reply in ${LANG[input.locale] ?? `the user's language (${input.locale})`}. ${input.nickname ? `Call the user "${input.nickname}".` : ""}`;
+
 export function minimaxChat(key: string, model = process.env.MINIMAX_CHAT_MODEL ?? "MiniMax-M2-her"): ChatProvider {
   const base = process.env.MINIMAX_BASE_URL ?? "https://api.minimax.io";
   return {
     name: "minimax",
     async chat(input) {
-      const LANG: Record<string, string> = { en: "English", es: "Spanish", ar: "Arabic", hi: "Hindi", ja: "Japanese", ko: "Korean", "zh-CN": "Simplified Chinese (Mandarin)", "zh-TW": "Traditional Chinese (Mandarin)", yue: "Cantonese (written colloquial Cantonese, traditional characters)" };
-      const system = `${input.persona}\nYou are ${input.characterName}. Reply in ${LANG[input.locale] ?? `the user's language (${input.locale})`}. ${input.nickname ? `Call the user "${input.nickname}".` : ""}`;
       const json = await postJson(`${base}/v1/text/chatcompletion_v2`, key, {
         model,
-        messages: [{ role: "system", content: system }, ...input.history, { role: "user", content: input.userText }],
+        messages: [{ role: "system", content: chatSystem(input) }, ...input.history, { role: "user", content: input.userText }],
       }, 30_000);
       const text: string = json?.choices?.[0]?.message?.content ?? "";
       if (!text) throw new ProviderError("error", "empty reply");
@@ -142,6 +145,74 @@ export function minimaxChat(key: string, model = process.env.MINIMAX_CHAT_MODEL 
       return { text, provider: "minimax", model, costUsdMicros: Math.round(tokens * 1.2) };
     },
   };
+}
+
+// ---------- Venice AI、cottoken(都是 OpenAI 兼容接口)----------
+/** 这两家用的无审查模型自己不拦内容,所以把底线固定写进提示词 */
+const ADULTS_ONLY = "Every character in this conversation, including you, is an adult aged 18 or older. Never write romantic or sexual content that involves a minor or anyone described as underage; if asked, refuse briefly and change the subject.";
+
+interface OpenAiChat { name: string; base: string; key: string; model: string; usdIn: number; usdOut: number; timeoutMs: number; extra?: Record<string, unknown> }
+function openAiChat(o: OpenAiChat): ChatProvider {
+  return {
+    name: o.name,
+    async chat(input) {
+      const json = await postJson(`${o.base}/chat/completions`, o.key, {
+        model: o.model, max_tokens: 1000,
+        messages: [{ role: "system", content: `${chatSystem(input)}\n${ADULTS_ONLY}` }, ...input.history, { role: "user", content: input.userText }],
+        ...o.extra,
+      }, o.timeoutMs);
+      const choice = json?.choices?.[0];
+      if (choice?.finish_reason === "content_filter") throw new ProviderError("blocked", "content_filter");
+      const text = String(choice?.message?.content ?? "").trim();
+      if (!text) throw new ProviderError("error", "empty reply");
+      // 每百万 token 的美元价 = 每个 token 的微美元价
+      const cost = (json?.usage?.prompt_tokens ?? 0) * o.usdIn + (json?.usage?.completion_tokens ?? 0) * o.usdOut;
+      return { text, provider: o.name, model: o.model, costUsdMicros: Math.round(cost) };
+    },
+  };
+}
+
+export function veniceChat(key: string, env = process.env): ChatProvider {
+  return openAiChat({
+    name: "venice", key, base: env.VENICE_BASE_URL ?? "https://api.venice.ai/api/v1",
+    model: env.VENICE_CHAT_MODEL ?? "deepseek-v4-1-flash-1214-unrestricted",
+    usdIn: Number(env.VENICE_CHAT_USD_PER_M_INPUT ?? 0.075), usdOut: Number(env.VENICE_CHAT_USD_PER_M_OUTPUT ?? 0.3),
+    timeoutMs: 20_000, // 正常 1–3 秒;卡住时早点换备用
+    extra: { venice_parameters: { include_venice_system_prompt: false, disable_thinking: true } },
+  });
+}
+
+export function cottokenChat(key: string, env = process.env): ChatProvider {
+  return openAiChat({
+    name: "cottoken", key, base: env.COTTOKEN_BASE_URL ?? "https://api.cottoken.com/v1",
+    model: env.COTTOKEN_CHAT_MODEL ?? "deepseek-v4.1-flash-abliterated",
+    usdIn: Number(env.COTTOKEN_CHAT_USD_PER_M_INPUT ?? 0), usdOut: Number(env.COTTOKEN_CHAT_USD_PER_M_OUTPUT ?? 0),
+    timeoutMs: 30_000,
+  });
+}
+
+/** 主用出错或超时就换备用;内容被拦截时不换(不能拿备用绕过审核) */
+export function withBackup(main: ChatProvider, backup: ChatProvider): ChatProvider {
+  return {
+    name: main.name,
+    async chat(input) {
+      try { return await main.chat(input); }
+      catch (e) {
+        if (e instanceof ProviderError && e.kind === "blocked") throw e;
+        console.warn(`[chat] ${main.name} failed, using ${backup.name}: ${(e as Error).message}`);
+        return backup.chat(input);
+      }
+    },
+  };
+}
+
+function chatFromEnv(env: NodeJS.ProcessEnv): ChatProvider {
+  const pick = (name?: string) =>
+    name === "minimax" && env.MINIMAX_API_KEY ? minimaxChat(env.MINIMAX_API_KEY)
+    : name === "venice" && env.VENICE_API_KEY ? veniceChat(env.VENICE_API_KEY, env)
+    : name === "cottoken" && env.COTTOKEN_API_KEY ? cottokenChat(env.COTTOKEN_API_KEY, env) : null;
+  const main = pick(env.PROVIDER_CHAT), backup = pick(env.PROVIDER_CHAT_BACKUP);
+  return main && backup ? withBackup(main, backup) : main ?? mockChat;
 }
 
 export function minimaxImage(key: string, model = process.env.MINIMAX_IMAGE_MODEL ?? "image-01"): ImageProvider {
@@ -161,9 +232,8 @@ export function minimaxImage(key: string, model = process.env.MINIMAX_IMAGE_MODE
 
 export function providersFromEnv(env = process.env): { chat: ChatProvider; image: ImageProvider; video: VideoProvider } {
   const key = env.MINIMAX_API_KEY;
-  const chat = env.PROVIDER_CHAT === "minimax" && key ? minimaxChat(key) : mockChat;
   const image = env.PROVIDER_IMAGE === "minimax" && key ? minimaxImage(key) : mockImage;
-  return { chat, image, video: videoProviderFromEnv(env) };
+  return { chat: chatFromEnv(env), image, video: videoProviderFromEnv(env) };
 }
 
 // ---------- 视频(异步任务:提交 → 轮询)----------
