@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
-import { DICT, LANGS } from './i18n/dict.js';
+import { LANGS } from './i18n/langs.js';
+import { hasLang, dictOf, loadLang } from './i18n/load.js';
 
 // ---------- API ----------
 // Upload limit (admin setting, from /me): one upload — and one reference set — must stay under it
@@ -37,25 +38,25 @@ export const del = (p) => api(p, { method: 'DELETE' });
 
 // ---------- i18n ----------
 const I18n = createContext(null);
-const detect = () => {
+export const detectLang = () => {
   const saved = localStorage.getItem('lang');
-  if (saved && DICT[saved]) return saved;
+  if (saved && hasLang(saved)) return saved;
   const n = (navigator.language || 'zh').toLowerCase();
   if (n.startsWith('zh')) return 'zh';
   const two = n.slice(0, 2);
-  return DICT[two] ? two : n.startsWith('in') ? 'id' : 'en';
+  return hasLang(two) ? two : n.startsWith('in') ? 'id' : 'en';
 };
 export function I18nProvider({ children }) {
-  const [lang, setLangState] = useState(detect);
-  const setLang = useCallback((l) => { localStorage.setItem('lang', l); setLangState(l); document.documentElement.lang = l; api('/me', { method: 'PUT', body: { lang: l } }).catch(() => {}); }, []);
+  const [lang, setLangState] = useState(detectLang);
+  const setLang = useCallback((l) => { localStorage.setItem('lang', l); loadLang(l).then(() => setLangState(l)).catch(() => toast('Network error', true)); api('/me', { method: 'PUT', body: { lang: l } }).catch(() => {}); }, []);
   useEffect(() => {
-    document.documentElement.lang = lang; document.title = DICT[lang]?.['brand.full'] || '知音 Attune';
+    document.documentElement.lang = lang; document.title = dictOf(lang)['brand.full'] || '知音 Attune';
     // installed-app name follows the UI language (知音 / Attune / アチューン / 어튠)
     const m = document.querySelector('link[rel="manifest"]'); if (m) m.href = '/manifest.webmanifest?lang=' + lang;
-    const a = document.querySelector('meta[name="apple-mobile-web-app-title"]'); if (a) a.content = DICT[lang]?.['brand.name'] || '知音';
+    const a = document.querySelector('meta[name="apple-mobile-web-app-title"]'); if (a) a.content = dictOf(lang)['brand.name'] || '知音';
   }, [lang]);
   const t = useCallback((key, vars) => {
-    let s = (DICT[lang] && DICT[lang][key]) ?? DICT.en[key] ?? DICT.zh[key] ?? key;
+    let s = dictOf(lang)[key] ?? key;
     if (vars) s = s.replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? '');
     return s;
   }, [lang]);

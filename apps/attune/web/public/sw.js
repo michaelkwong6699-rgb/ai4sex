@@ -43,7 +43,7 @@ self.addEventListener('fetch', (e) => {
       const hit = await caches.match(req);
       if (hit) return hit;
       const res = await fetch(req);
-      if (res.ok) { const c = await caches.open(ASSETS); await c.put(req, res.clone()); trim(c, 40); }
+      if (res.ok && !/text\/html/.test(res.headers.get('content-type') || '')) { const c = await caches.open(ASSETS); await c.put(req, res.clone()); trim(c, 80); }
       return res;
     })());
     return;

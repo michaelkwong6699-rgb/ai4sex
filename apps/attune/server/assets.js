@@ -14,6 +14,7 @@ const { requireUser, requireAdmin, audit } = require('./auth');
 const up = require('./engine/upstream');
 const S = require('./engine/sheets');
 const U = require('./uploads');
+const JB = require('./jobs');
 
 const UP = path.join(DATA_DIR, 'uploads');
 const LIB = path.join(DATA_DIR, 'library'); // never served statically
@@ -167,17 +168,15 @@ async function finish(id, r0) {
   }
 }
 // poll asynchronous image tasks; give up (and refund) after 15 minutes, or 5 minutes without a task id (restart during submit)
-setInterval(async () => {
-  for (const a of all("SELECT * FROM assets WHERE status='running'")) {
+JB.poll('assets', () => JB.each(all("SELECT * FROM assets WHERE status='running'"), async (a) => {
     const j = J(a.job, {});
-    if (!j.task_id) { if (now() - a.created_at > 5 * 60000) await finish(a.id, { status: 'failed', error: 'interrupted' }); continue; }
+    if (!j.task_id) { if (now() - a.created_at > 5 * 60000) await finish(a.id, { status: 'failed', error: 'interrupted' }); return; }
     try {
       const st = await up.imagePoll(j);
       if (st.status === 'ready' || st.status === 'failed') await finish(a.id, st);
       else if (now() - a.created_at > 15 * 60000) await finish(a.id, { status: 'failed', error: 'timeout' });
     } catch { /* retry next round */ }
-  }
-}, Number(process.env.JOB_POLL_MS) || 15000).unref();
+}));
 
 // ---------- admin: platform library (/api/admin/assets) ----------
 const admin = express.Router();

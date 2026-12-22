@@ -9,7 +9,7 @@
 //  6. 给 Ai4Sex 提供"正在直播"列表
 const crypto = require('crypto');
 const { get, all, run, now, setting } = require('./db');
-const { createUser, newSession, userFromReq, readToken, SESSION_COOKIE } = require('./auth');
+const { createUser, newSession, dropSession, userFromReq, readToken, SESSION_COOKIE } = require('./auth');
 const credits = require('./bridge-credits');
 
 const WEB = (process.env.AI4SEX_WEB_URL || 'http://localhost:3000').replace(/\/$/, '');
@@ -170,7 +170,7 @@ function mount(app) {
 
   // 退出:清掉知音自己的会话,回到 Ai4Sex
   app.post('/api/auth/logout', (req, res) => {
-    const t = readToken(req); if (t) run('DELETE FROM sessions WHERE token=?', t);
+    const t = readToken(req); if (t) dropSession(t); // 会话表里存的是口令的哈希,不能直接拿口令去删
     res.clearCookie(SESSION_COOKIE).json({ ok: true, redirect: WEB });
   });
 

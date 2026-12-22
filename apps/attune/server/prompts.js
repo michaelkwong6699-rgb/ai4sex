@@ -8,10 +8,10 @@ const express = require('express');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { db, all, get, run, now, J, setting } = require('./db');
+const { db, all, get, run, now, J, setting, seedFile } = require('./db');
 const { requireUser, requireAdmin, audit } = require('./auth');
 
-const SEED = J(fs.readFileSync(path.join(__dirname, 'data', 'prompt-library.json'), 'utf8'), { version: '', categories: [], groups: [], items: [] });
+const SEED = seedFile('prompt-library.json', { version: '', categories: [], groups: [], items: [] });
 const CAT_IDS = new Set(SEED.categories.map((c) => c.id));
 const GROUP_KEYS = new Set(SEED.groups.map((g) => g.cat + '/' + g.id));
 const SEED_BY_ID = new Map(SEED.items.map((it) => [it.id, it]));
@@ -22,7 +22,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS prompt_items (
 db.exec('CREATE INDEX IF NOT EXISTS prompt_items_cat ON prompt_items(cat, grp, sort)');
 
 function seed() {
-  if (setting('promptlib_version') === SEED.version) return;
+  if (!SEED.items.length || setting('promptlib_version') === SEED.version) return;
   const t = now();
   db.exec('BEGIN');
   try {

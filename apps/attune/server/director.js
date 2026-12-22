@@ -2,12 +2,13 @@
 const express = require('express');
 const multer = require('multer');
 const U = require('./uploads');
+const JB = require('./jobs');
 const A = require('./assets');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
-const { all, get, run, now, J, setting, settingNum, balance, addCredits, DATA_DIR, resolutions, pickResolution } = require('./db');
+const { all, get, run, now, J, setting, settingNum, balance, spend, refundPaid, DATA_DIR, resolutions, pickResolution } = require('./db');
 const { requireUser } = require('./auth');
 const up = require('./engine/upstream');
 const D = require('./engine/director');
@@ -176,7 +177,7 @@ r.post('/projects/:id/script', wrap(async (req, res) => {
   D.runTask(p, 'script', nos.length, async (tick) => {
     let i = 0;
     for (const no of nos) {
-      const refund = D.charge(p.user_id, per(no), note ? 'director_rewrite' : 'director_script', `p${p.id}e${no}`);
+      const refund = D.charge(p.user_id, per(no), note ? 'director_rewrite' : 'director_script', `p${p.id}e${no}`); tick.charged(refund);
       try { await D.script(D.load(p.id), no, note); } catch (e) { refund && refund(); if (nos.length === 1) throw e; }
       tick(++i, `#${no}`);
     }
@@ -195,7 +196,7 @@ r.post('/projects/:id/storyboard', wrap(async (req, res) => {
   D.runTask(D.load(p.id), 'storyboard', nos.length, async (tick) => {
     let i = 0;
     for (const no of nos) {
-      const refund = D.charge(p.user_id, per, 'director_storyboard', `p${p.id}e${no}`);
+      const refund = D.charge(p.user_id, per, 'director_storyboard', `p${p.id}e${no}`); tick.charged(refund);
       try { await D.storyboard(D.load(p.id), no, vm); } catch (e) { refund && refund(); if (nos.length === 1) throw e; }
       tick(++i, `#${no}`);
     }
@@ -255,7 +256,7 @@ r.delete('/projects/:id/episodes/:no/shots/:sid', wrap(async (req, res) => res.j
 // ---------- reference images (max 9 per character / location, max 9 per shot) ----------
 // the whole set of one character / location (max 9 files) must stay under the upload limit (admin setting, default 60 MB)
 const entityBytes = (req) => all('SELECT r.file FROM dr_refs r JOIN dr_projects p ON p.id=r.project_id WHERE r.project_id=? AND p.user_id=? AND r.entity=?', req.params.id, req.user.id, String(req.body?.entity || '').slice(0, 20)).reduce((n, x) => n + U.sizeOf(x.file), 0);
-r.post('/projects/:id/refs', U.precheck, disk.array('files', D.MAX_REFS), U.postcheck(entityBytes), wrap(async (req, res) => {
+r.post('/projects/:id/refs', U.precheck, disk.array('files', D.MAX_REFS), U.dropOnError, U.postcheck(entityBytes), wrap(async (req, res) => {
   let p; try { p = mine(req); } catch (e) { U.drop(req); throw e; }
   const entity = String(req.body.entity || '').slice(0, 20);
   if (!entity) { U.drop(req); return res.status(400).json({ error: 'invalid' }); }
@@ -289,7 +290,8 @@ r.delete('/projects/:id/refs/:rid', wrap(async (req, res) => {
 }));
 
 // ---------- render shots with the chosen video model ----------
-async function renderShot(p, ep, shot, vm, res) {
+// reserve one take: job row + payment. No await in here, so parallel requests see the pending take and the lower balance.
+function reserveShot(p, ep, shot, vm, res) {
   const cost = D.shotCost(vm, shot, res.mult);
   const pose = shot.pose?.id ? get('SELECT * FROM poses WHERE id=? AND user_id=?', shot.pose.id, p.user_id) : null;
   const pf = pose ? (shot.pose.kind === 'clay' ? pose.clay || pose.lineart : pose.lineart || pose.clay) : '';
@@ -306,11 +308,18 @@ async function renderShot(p, ep, shot, vm, res) {
     shot: { visual: shot.visual, size: shot.size, angle: shot.angle, move: shot.move, characters: shot.characters || [], location_id: shot.location_id || '', dialogue: shot.dialogue || [] } };
   const x = run("INSERT INTO jobs(user_id,kind,title,params,status,cost,created_at) VALUES(?,'shot',?,?,'queued',?,?)", p.user_id, `${p.title} E${ep.no}`.slice(0, 120), JSON.stringify(params), cost, now());
   const id = Number(x.lastInsertRowid);
-  try {
-    const u = await up.templateSubmit('video', { prompt, image_url: '', image_urls: refs, pose_url: poseUrl, aspect_ratio: s.aspect || '9:16', duration: Math.ceil(Number(shot.duration) || 4), resolution: res.id, seed }, p.user_id, { upstreamId: vm.upstream_id, model: vm.model });
-    run("UPDATE jobs SET status='running', upstream=? WHERE id=?", JSON.stringify(u), id);
-    if (cost) addCredits(p.user_id, -cost, 'director_shot', 'job:' + id, 'job:' + id);
-  } catch (e) { run("UPDATE jobs SET status='failed', error=?, finished_at=? WHERE id=?", String(e.message).slice(0, 300), now(), id); }
+  try { spend(p.user_id, cost, 'director_shot', 'job:' + id, 'job:' + id); } catch (e) { run('DELETE FROM jobs WHERE id=?', id); throw e; }
+  // send it to the video model; a failed submit is refunded
+  return async () => {
+    if (!run("UPDATE jobs SET created_at=? WHERE id=? AND status='queued'", now(), id).changes) return; // waited too long: already given up and refunded
+    try {
+      const u = await up.templateSubmit('video', { prompt, image_url: '', image_urls: refs, pose_url: poseUrl, aspect_ratio: s.aspect || '9:16', duration: Math.ceil(Number(shot.duration) || 4), resolution: res.id, seed }, p.user_id, { upstreamId: vm.upstream_id, model: vm.model });
+      run("UPDATE jobs SET status='running', upstream=? WHERE id=?", JSON.stringify(u), id);
+    } catch (e) {
+      run("UPDATE jobs SET status='failed', error=?, finished_at=? WHERE id=?", String(e.message).slice(0, 300), now(), id);
+      refundPaid('job:' + id);
+    }
+  };
 }
 r.post('/projects/:id/render', wrap(async (req, res) => {
   const p = mine(req); const vm = D.videoModel(req.body.model_id || J(p.settings, {}).video_model_id);
@@ -330,9 +339,10 @@ r.post('/projects/:id/render', wrap(async (req, res) => {
   if (want.some(([, s]) => Number(s.duration) > Number(vm.max_sec))) return res.status(400).json({ error: 'shot_too_long' });
   const total = want.reduce((n, [, s]) => n + D.shotCost(vm, s, reso.mult), 0);
   if (balance(p.user_id) < total) return res.status(402).json({ error: 'insufficient_credits' });
-  for (const [ep, s] of want) await renderShot(p, ep, s, vm, reso);
+  await JB.each(want.map(([ep, s]) => reserveShot(p, ep, s, vm, reso)), (submit) => submit(), 3);
   // a fresh take becomes the active one when it finishes (an earlier choice is cleared; the user can switch back any time)
-  const fresh = D.load(p.id); const feps = J(fresh.episodes, []); const ids = new Set(want.map(([, s]) => s.id));
+  const fresh = D.load(p.id); if (!fresh) return res.status(404).json({ error: 'not_found' }); // deleted meanwhile
+  const feps = J(fresh.episodes, []); const ids = new Set(want.map(([, s]) => s.id));
   for (const e of feps) for (const s of e.shots || []) if (ids.has(s.id)) delete s.take;
   D.save(p.id, { episodes: feps });
   res.json({ ok: true, count: want.length, cost: total });
@@ -461,7 +471,7 @@ r.post('/projects/:id/optimize', wrap(async (req, res) => {
   D.runTask(D.load(p.id), 'optimize', nos.length, async (tick) => {
     let i = 0;
     for (const no of nos) {
-      const refund = D.charge(p.user_id, per, 'director_prompt', `p${p.id}e${no}m${vm.id}`);
+      const refund = D.charge(p.user_id, per, 'director_prompt', `p${p.id}e${no}m${vm.id}`); tick.charged(refund);
       try { await D.optimizePrompts(D.load(p.id), no, vm); } catch (e) { refund && refund(); if (nos.length === 1) throw e; }
       tick(++i, `#${no}`);
     }
@@ -491,10 +501,9 @@ r.post('/projects/:id/episodes/:no/assemble', wrap(async (req, res) => {
   filters.push(`${concat}concat=n=${files.length}:v=1:a=1[v][a]`);
   const name = crypto.randomBytes(10).toString('hex') + '.mp4';
   args.push('-filter_complex', filters.join(';'), '-map', '[v]', '-map', '[a]', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-c:a', 'aac', '-movflags', '+faststart', path.join(UP, name));
-  await new Promise((ok, bad) => { const x = spawn('ffmpeg', args, { stdio: ['ignore', 'ignore', 'pipe'] }); let err = ''; x.stderr.on('data', (d) => { err = (err + d).slice(-800); }); x.on('close', (c) => (c === 0 ? ok() : bad(new Error('ffmpeg: ' + err.slice(-200))))); });
-  const old = ep.cut?.file;
-  ep.cut = { file: name, url: '/media/uploads/' + name, shots: files.length, at: now() };
-  D.save(p.id, { episodes: eps });
+  await new Promise((ok, bad) => { const x = spawn('ffmpeg', args, { stdio: ['ignore', 'ignore', 'pipe'] }); let err = ''; x.stderr.on('data', (d) => { err = (err + d).slice(-800); }); x.on('error', bad); x.on('close', (c) => (c === 0 ? ok() : bad(new Error('ffmpeg: ' + err.slice(-200))))); });
+  let old;
+  D.updateEpisode(p.id, ep.no, (e) => { old = e.cut?.file; e.cut = { file: name, url: '/media/uploads/' + name, shots: files.length, at: now() }; });
   if (old) { ST.trash(old, 'cut'); ST.soon(); }
   res.json(view(D.load(p.id)));
 }));
