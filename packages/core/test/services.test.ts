@@ -28,6 +28,20 @@ describe("业务流程", () => {
     await expect(core.accounts.register({ email: "c@y.io", password: "password1", ageConfirmed: true, country: "CN" })).rejects.toMatchObject({ code: "REGION_BLOCKED" });
   });
 
+  it("没设昵称:注册名和邮箱前缀都不发给上游 AI;设了昵称才发昵称", async () => {
+    const sent: any[] = [];
+    const spy = { name: "spy", chat: async (i: any) => { sent.push(i); return { text: "ok", provider: "spy", model: "m", costUsdMicros: 0 }; } };
+    const c = createCore({ db: ctx.db, chat: spy, image: mockImage, payments: mockPayments("http://web"), mediaDir: path.join(os.tmpdir(), "ai4sex-test-media"), mediaBaseUrl: "/media" });
+    const luna = (await c.chars.bySlug("luna"))!;
+    const say = async (userId: string, requestId: string) => { await c.chat.send({ userId, characterId: luna.id, text: "hi", requestId, channel: "web" }); return sent.at(-1); };
+    const plain = await newUser("zhang.wei1988@y.io");
+    expect(JSON.stringify(await say(plain.id, "p1"))).not.toContain("zhang.wei1988");
+    const named = await c.accounts.register({ email: "n@y.io", password: "password1", displayName: "Real Name", ageConfirmed: true, country: "US", locale: "en" });
+    expect(JSON.stringify(await say(named.id, "p2"))).not.toContain("Real Name");
+    await c.accounts.updateProfile(plain.id, { nicknameForAi: "Max" });
+    expect((await say(plain.id, "p3")).nickname).toBe("Max");
+  });
+
   it("聊天扣 1 积分;上游失败自动退还", async () => {
     const u = await newUser();
     const luna = (await core.chars.bySlug("luna"))!;

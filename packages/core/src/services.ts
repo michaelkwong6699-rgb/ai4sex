@@ -653,7 +653,8 @@ export function createCore(deps: CoreDeps) {
       work: async () => {
         const started = Date.now();
         try {
-          const r = await deps.chat.chat({ persona: chars.systemPrompt(c) + (await relationshipPrompt(u.id, c.id)), characterName: c.name, history, userText, locale, nickname: u.nicknameForAi ?? u.displayName });
+          // 只发用户自己设的昵称:注册名和邮箱前缀属于隐私,不给上游
+          const r = await deps.chat.chat({ persona: chars.systemPrompt(c) + (await relationshipPrompt(u.id, c.id)), characterName: c.name, history, userText, locale, nickname: u.nicknameForAi });
           await logProvider(requestId, "chat", r, "ok", started);
           return r.text;
         } catch (e) {
