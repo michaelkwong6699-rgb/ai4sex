@@ -61,13 +61,13 @@ export function Layout({ children }: { children: React.ReactNode }) {
             ))}
           </nav>
         </aside>
-        <div className="flex-1">
+        <div className="min-w-0 flex-1">
           <header className="flex items-center justify-end gap-3 border-b border-gray-200 bg-white px-6 py-3 text-sm">
             {needMfa && <span className="rounded bg-amber-100 px-2 py-0.5 text-amber-800">请先开启两步验证</span>}
             <span className="text-gray-500">{admin.email} · {ROLE_CN[admin.role] ?? admin.role}</span>
             <button className="btn-line" onClick={async () => { await api("/logout", { body: {} }); location.href = "/login"; }}>退出</button>
           </header>
-          <main className="p-6">{children}</main>
+          <main className="overflow-x-auto p-6">{children}</main>
         </div>
       </div>
     </AdminCtx.Provider>

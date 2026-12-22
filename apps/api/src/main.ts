@@ -124,5 +124,6 @@ setInterval(async () => {
 }, 3600_000);
 
 const port = Number(env.API_PORT ?? 4000);
-await app.listen({ port, host: "0.0.0.0" });
+// 开发模式带有「读取验证码」「模拟登录」等测试接口,默认只允许本机访问;正式环境对外监听。需要时用 API_HOST 指定
+await app.listen({ port, host: env.API_HOST || (production ? "0.0.0.0" : "127.0.0.1") });
 console.log(`API 已启动:http://localhost:${port}  (支付模式:${paymentMode};上游:聊天=${providers.chat.name} 图片=${providers.image.name} 视频=${providers.video.name} 语音=${media.tts.name} 口型视频=${media.avatar.name} 聊天照片/视频=${chatMedia.live ? "fal.ai" : "mock"} 语音识别=${chatMedia.stt.name};Telegram Bot:${env.TELEGRAM_BOT_TOKEN ? "已开启" : "未设置 token"})`);

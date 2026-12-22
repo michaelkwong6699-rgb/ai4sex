@@ -71,8 +71,8 @@ export async function buildApp(core: Core, cfg: ApiConfig) {
     return "ip:" + (typeof cf === "string" && cf ? cf : req.ip);
   };
   await app.register(rateLimit, { max: 300, timeWindow: "1 minute", keyGenerator: rateKey, allowList: (req) => req.url.startsWith("/internal/attune/") && !!cfg.attune && safeEqual(String(req.headers["x-attune-bridge"] ?? ""), cfg.attune.secret) });
-  await app.register(fastifyStatic, { root: cfg.mediaDir, prefix: "/media/", decorateReply: false });
-  await app.register(fastifyStatic, { root: cfg.staticDir, prefix: "/static/", decorateReply: false });
+  await app.register(fastifyStatic, { root: cfg.mediaDir, prefix: "/media/", decorateReply: false, cacheControl: false, setHeaders: (res) => { res.header("cache-control", "private, max-age=2592000, immutable"); } }); // 文件名随机、内容不变:浏览器存 30 天;private = 中间的 CDN 不留副本
+  await app.register(fastifyStatic, { root: cfg.staticDir, prefix: "/static/", decorateReply: false, maxAge: "1d" });
 
   // 真实用户 IP:优先 Cloudflare 提供的 cf-connecting-ip(源站只允许 Cloudflare 访问时不可伪造)
   app.addHook("onRequest", async (req) => {

@@ -202,7 +202,7 @@ export default function ChatPage({ params }: { params: Promise<{ slug: string }>
       <div className="mb-3 flex items-center gap-3">
         {char?.avatarUrl && <img src={char.avatarUrl} alt="" className="h-12 w-12 rounded-full object-cover" />}
         <div>
-          <div className="font-semibold">{char?.name}{char?.age ? <span className="ms-2 text-sm font-normal text-white/50">{t("age_n", { n: char.age })}</span> : null}</div>
+          <div className="font-semibold">{char?.name}{char?.age ? <span className="ms-2 inline-block text-sm font-normal text-white/50">{t("age_n", { n: char.age })}</span> : null}</div>
           <div className="text-xs text-white/50">{char?.tagline}</div>
         </div>
         <div className="ms-auto text-end text-xs text-white/50">

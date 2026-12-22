@@ -56,6 +56,7 @@ describe("网站 API", () => {
     expect(r.json().balance.total).toBe(23);
     const img = await app.inject({ method: "GET", url: r.json().message.mediaUrl });
     expect(img.statusCode).toBe(200);
+    expect(img.headers["cache-control"]).toBe("private, max-age=2592000, immutable"); // 浏览器不用每次重新下载
   });
 
   it("模拟充值到账;NOWPayments 回调验签", async () => {
