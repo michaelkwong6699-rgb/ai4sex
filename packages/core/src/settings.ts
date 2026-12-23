@@ -14,6 +14,8 @@ export const DEFAULT_SETTINGS = {
     adminGrantValidDays: 30, // 后台人工赠送积分有效期
   },
   prices: { chat_message: 1, photo: 10 }, // photo 已不再使用:聊天照片按 companion_media.imageModels 里各模型的价格收费
+  // 文字回复和出图用哪些模型、按什么顺序(模型标识);空的 = 接入时的预设顺序
+  ai_models: { chat: [] as string[], image: [] as string[] },
   // 注册与登录
   auth: {
     googleEnabled: true, // 显示「使用 Google 继续」(推荐);还需要在服务器配置 GOOGLE_CLIENT_ID / SECRET

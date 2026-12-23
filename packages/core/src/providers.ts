@@ -48,11 +48,16 @@ export interface ChatInput {
 export interface ChatResult { text: string; provider: string; model: string; costUsdMicros: number }
 export interface ImageResult { data: Buffer; mime: string; provider: string; model: string; costUsdMicros: number }
 
+/** 一个可选的聊天模型。usdIn / usdOut = 每百万 token 的美元价(只用于后台显示,0 = 不清楚) */
+export interface ChatModelInfo { key: string; label: string; usdIn: number; usdOut: number }
 export interface ChatProvider {
   name: string;
-  chat(input: ChatInput): Promise<ChatResult>;
+  model?: string;
+  /** 有多个模型可选时:按优先顺序排。order = 后台设置的顺序 */
+  models?: ChatModelInfo[];
+  chat(input: ChatInput, order?: string[]): Promise<ChatResult>;
   /** 不带角色的一次性文字任务(例如把用户的要求改写成出图提示词)。没有这个能力的上游不用实现 */
-  complete?(system: string, text: string): Promise<ChatResult>;
+  complete?(system: string, text: string, order?: string[]): Promise<ChatResult>;
 }
 /** 一个可选的出图模型。usd = 上游一张图的美元价 */
 export interface ImageModelInfo { key: string; label: string; usd: number }

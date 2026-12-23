@@ -35,7 +35,7 @@ export const ERR_CN: Record<string, string> = {
   INVALID_SLUG: "网址标识只能用小写字母、数字和横线", AGE_UNDER_18: "角色必须是成年人:年龄填 18 以上(或填 0 表示不显示),外貌描述里也不能出现未成年人的说法", CATEGORY_NOT_FOUND: "分类不存在,请刷新后重试",
   SLUG_TAKEN: "这个标识已被使用,请换一个", IMAGE_PROMPT_REQUIRED: "请先填写「照片 / 视频提示词」,写清楚外貌", PORTRAIT_DAILY_LIMIT: "24 小时内最多生成 60 次形象图(失败的也算),请明天再试", PORTRAIT_NOT_CONFIGURED: "还没有接上真实的图片服务,现在只能上传图片",
   UPSTREAM_ERROR: "图片服务出错了,没有生成。请稍后再试(也可能是余额不足)", UPSTREAM_TIMEOUT: "图片服务太久没有回应,请稍后再试", CONTENT_BLOCKED: "图片服务认为内容不合适,没有给出图片。请改一下外貌描述", RATE_LIMITED: "操作太快了,请等一分钟", NAME_REQUIRED: "至少填写一种语言的名称", BUILTIN_CATEGORY: "内置分类(女 / 男 / 跨性别)不能删除,可以设为隐藏",
-  BUILTIN_CATEGORY_SLUG: "内置分类的标识不能改", UNSUPPORTED_IMAGE: "只支持 PNG、JPG、WebP 图片", IMAGE_TOO_LARGE: "图片不能超过 5MB", DUPLICATE_MODEL_KEY: "模型标识重复了,每个模型的标识要不一样", PLACEMENT_REQUIRED: "至少选择一个展示位置", TITLE_REQUIRED: "至少填写一种语言的标题",
+  BUILTIN_CATEGORY_SLUG: "内置分类的标识不能改", UNSUPPORTED_IMAGE: "只支持 PNG、JPG、WebP 图片", IMAGE_TOO_LARGE: "图片不能超过 5MB", MODEL_NOT_AVAILABLE: "这个模型现在不可用,请刷新页面再选", DUPLICATE_MODEL_KEY: "模型标识重复了,每个模型的标识要不一样", PLACEMENT_REQUIRED: "至少选择一个展示位置", TITLE_REQUIRED: "至少填写一种语言的标题",
 };
 export const errText = (e: unknown) => (e instanceof ApiError ? ERR_CN[e.code] ?? e.code : ERR_CN[(e as Error)?.message] ?? "出错了");
 export const pct = (bp: number) => `${(bp / 100).toString()}%`;

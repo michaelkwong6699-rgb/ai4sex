@@ -927,9 +927,9 @@ export async function buildApp(core: Core, cfg: ApiConfig) {
 
   // 角色形象图:每次调用生成一张(接了真实上游就会花钱)。正式环境没接上游时拒绝,免得把占位图换到线上
   const portraitLimit = { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } };
-  const portraitsOn = !cfg.production || core.admin.portraitProvider.live;
+  const portraitsOn = !cfg.production || core.admin.portraitLive;
   const portraitReady = () => { if (!portraitsOn) throw new AppError("PORTRAIT_NOT_CONFIGURED", 503); };
-  app.get("/admin-api/portraits/status", async (req) => { await A(req); return { ...core.admin.portraitProvider, ready: portraitsOn }; });
+  app.get("/admin-api/portraits/status", async (req) => { await A(req); return { ...(await core.admin.portraitStatus()), ready: portraitsOn }; });
   app.post("/admin-api/portraits", portraitLimit, async (req) => {
     await requireAdmin(["ops"])(req);
     const body = z.object({ imagePrompt: z.string().max(1000), age: z.number().int().min(0).max(99) }).parse(req.body);
@@ -1125,7 +1125,8 @@ export async function buildApp(core: Core, cfg: ApiConfig) {
     return { ok: true };
   });
 
-  const settingKeys = z.enum(["credits", "prices", "signup_bonus", "region", "disclaimer_version", "payments", "telegram", "affiliate", "canvas", "attune", "render", "attune_embed", "companion_media", "auth", "companion_memory", "companion_intimacy"]);
+  const settingKeys = z.enum(["credits", "prices", "signup_bonus", "region", "disclaimer_version", "payments", "telegram", "affiliate", "canvas", "attune", "render", "attune_embed", "companion_media", "auth", "companion_memory", "companion_intimacy", "ai_models"]);
+  app.get("/admin-api/ai-models", async (req) => { await A(req); return core.aiModels.status(); });
   app.get("/admin-api/companion-media/status", async (req) => { await A(req); const own = await core.canvas.imageModels(); return { live: !!cfg.mediaLive, stt: cfg.sttName ?? "mock", ...(own.length ? { imageModels: own } : {}) }; });
   // 角色互动记忆:设置 + 统计;客服手动清零
   app.get("/admin-api/companion-memory", async (req) => {
@@ -1222,6 +1223,10 @@ export async function buildApp(core: Core, cfg: ApiConfig) {
       }).parse(value);
       const keys = [...value.imageModels.map((m: any) => m.key), ...value.videoModels.map((m: any) => `v:${m.key}`)];
       if (new Set(keys).size !== keys.length) throw new AppError("DUPLICATE_MODEL_KEY");
+    }
+    if (key === "ai_models") {
+      const keys = z.array(z.string().max(80)).max(20);
+      value = core.aiModels.check(z.object({ chat: keys, image: keys }).parse(value));
     }
     if (key === "companion_intimacy") {
       const L = ["en", "zh-CN", "zh-TW", "es", "ja", "ko", "ar", "hi"] as const;

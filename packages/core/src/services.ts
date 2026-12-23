@@ -22,6 +22,7 @@ import { mockAvatarVideo, mockTts, type AvatarVideoProvider, type TtsProvider } 
 import { mockVideo, type VideoProvider } from "./providers.js";
 import { ALL_OPEN, type ComingSoon } from "./coming-soon.js";
 import { imageInOrder } from "./image-models.js";
+import { createAiModels, inOrder } from "./ai-models.js";
 import { ProviderError, type ChatProvider, type ImageProvider } from "./providers.js";
 import { PaymentError, type OrderStatus, type PaymentProvider } from "./payments.js";
 import { PAY_COINS } from "./pay-coins.js";
@@ -82,6 +83,8 @@ export function createCore(deps: CoreDeps) {
   const settings = createSettings(db);
   const portraits = deps.portrait ?? deps.image;
   const soon = deps.comingSoon ?? ALL_OPEN;
+  const aiModels = createAiModels(settings, deps.chat, deps.image);
+  const aiChat = aiModels.chat;
   const affiliate = createAffiliate(db, ledger, settings);
   const mediaStore: MediaStore = deps.mediaStore ?? mediaStoreFromEnv();
   const canvas = createCanvas(db, ledger, settings, {
@@ -100,7 +103,7 @@ export function createCore(deps: CoreDeps) {
     tts: deps.tts ?? mockTts, avatar: deps.avatar ?? mockAvatarVideo, live: deps.renderLive, saveMedia: (data, mime) => saveMedia(data, mime), resolveLocal, hydrate: (file) => mediaStore.hydrate(file),
   });
   const attune = createAttune(db, ledger, settings, {
-    render, chat: deps.chat, userTier: (uid) => canvas.userTier(uid),
+    render, chat: aiChat, userTier: (uid) => canvas.userTier(uid),
     tierRank: async (key) => (await settings.get("canvas")).tiers.findIndex((t) => t.key === key),
   });
   const ipHash = (ip?: string) => (ip ? crypto.createHash("sha256").update(ip).digest("hex").slice(0, 32) : null);
@@ -737,11 +740,11 @@ export function createCore(deps: CoreDeps) {
         const started = Date.now();
         try {
           // 只发用户自己设的昵称:注册名和邮箱前缀属于隐私,不给上游
-          const r = await deps.chat.chat({ persona: chars.systemPrompt(c) + (await relationshipPrompt(u.id, c.id)), characterName: c.name, history, userText, locale, nickname: u.nicknameForAi });
+          const r = await aiChat.chat({ persona: chars.systemPrompt(c) + (await relationshipPrompt(u.id, c.id)), characterName: c.name, history, userText, locale, nickname: u.nicknameForAi });
           await logProvider(requestId, "chat", r, "ok", started);
           return r.text;
         } catch (e) {
-          await logProvider(requestId, "chat", { provider: deps.chat.name, model: "-" }, e instanceof ProviderError ? e.kind : "error", started, (e as Error).message);
+          await logProvider(requestId, "chat", { provider: aiChat.name, model: "-" }, e instanceof ProviderError ? e.kind : "error", started, (e as Error).message);
           throw e;
         }
       },
@@ -951,9 +954,9 @@ export function createCore(deps: CoreDeps) {
       const promptId = `${input.requestId}:prompt`, promptStarted = Date.now();
       const kindOf = (e: unknown) => (e instanceof ProviderError ? e.kind : "error");
       const scene = await photoScene({
-        look: c.imagePrompt || `${c.name}, portrait photo`, request: extra, chat: deps.chat,
+        look: c.imagePrompt || `${c.name}, portrait photo`, request: extra, chat: aiChat,
         onResult: (r) => logProvider(promptId, "photo_prompt", r, "ok", promptStarted),
-        onFail: (e) => logProvider(promptId, "photo_prompt", { provider: deps.chat.name, model: "-" }, kindOf(e), promptStarted, (e as Error).message),
+        onFail: (e) => logProvider(promptId, "photo_prompt", { provider: aiChat.name, model: "-" }, kindOf(e), promptStarted, (e as Error).message),
       }).catch((e) => { throw e instanceof ProviderError && e.kind === "blocked" ? new AppError("CONTENT_BLOCKED", 502) : e; });
       const prompt = `${scene}. ${own ? "" : "Same person as the reference photo, consistent face. "}Adult (18+). Photorealistic.`;
       const ref = own ? null : await refImageOf(c);
@@ -1337,6 +1340,8 @@ export function createCore(deps: CoreDeps) {
     for (const h of hosts) await render.ensureHost(h);
   }
 
+  const portraitModels = async () => inOrder(portraits.models ?? [], (await settings.get("ai_models")).image);
+
   const adminSvc = {
     async login(email: string, password: string) {
       const [a] = await db.select().from(admins).where(eq(admins.email, email.trim().toLowerCase()));
@@ -1505,7 +1510,12 @@ export function createCore(deps: CoreDeps) {
     },
 
     // ----- 角色形象图(写实照片)-----
-    portraitProvider: { provider: portraits.name, model: portraits.model ?? "", live: portraits.name !== "mock", usdPerImage: portraits.usdPerImage ?? 0 },
+    portraitLive: portraits.name !== "mock",
+    /** 生成形象图时先用哪个模型(按后台的图片模型顺序) */
+    async portraitStatus() {
+      const [first] = await portraitModels();
+      return { provider: portraits.name, model: first?.key ?? portraits.model ?? "", live: adminSvc.portraitLive, usdPerImage: first?.usd ?? portraits.usdPerImage ?? 0 };
+    },
     /** 生成一张形象图,只返回地址,不改角色(后台编辑框里先预览,点保存才生效) */
     async previewPortrait(input: { imagePrompt: string; age: number }) {
       const prompt = portraitPrompt(input);
@@ -1515,7 +1525,7 @@ export function createCore(deps: CoreDeps) {
       const requestId = `portrait:${crypto.randomUUID()}`, started = Date.now();
       let r;
       const kindOf = (e: unknown) => (e instanceof ProviderError ? e.kind : "error");
-      try { r = await imageInOrder(portraits, prompt, (model, e) => logProvider(requestId, "character_portrait", { provider: portraits.name, model }, kindOf(e), started, (e as Error).message)); }
+      try { r = await imageInOrder({ ...portraits, models: await portraitModels() }, prompt, (model, e) => logProvider(requestId, "character_portrait", { provider: portraits.name, model }, kindOf(e), started, (e as Error).message)); }
       catch (e) {
         const kind = kindOf(e);
         throw new AppError(kind === "blocked" ? "CONTENT_BLOCKED" : kind === "timeout" ? "UPSTREAM_TIMEOUT" : "UPSTREAM_ERROR", 502);
@@ -1839,7 +1849,7 @@ export function createCore(deps: CoreDeps) {
     attune, userTier: (uid) => canvas.userTier(uid),
     tierRank: async (key) => (await settings.get("canvas")).tiers.findIndex((t) => t.key === key),
   });
-  return { db, ledger, settings, affiliate, canvas, attune, render, attuneBridge, region, gate, accounts, signup, emailVerify, passwordReset, mailer, chars, chat, billing, payments: deps.payments, notices, admin: adminSvc, audit, saveMedia, mediaPath: resolveLocal, chatMedia: media };
+  return { db, ledger, settings, aiModels, affiliate, canvas, attune, render, attuneBridge, region, gate, accounts, signup, emailVerify, passwordReset, mailer, chars, chat, billing, payments: deps.payments, notices, admin: adminSvc, audit, saveMedia, mediaPath: resolveLocal, chatMedia: media };
 }
 
 export type Core = ReturnType<typeof createCore>;

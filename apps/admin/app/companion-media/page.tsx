@@ -49,7 +49,7 @@ export default function CompanionMedia() {
 
       <div className={`panel p-4 ${status?.live ? "" : "bg-amber-50"}`} data-testid="media-status">
         <b>上游连接:</b>{" "}
-        {status?.live ? "✅ 已配置 FAL_KEY,照片和视频走 fal.ai(一个 key 调用下面全部模型)" : "⚠️ 还没配置 FAL_KEY,照片和视频目前用模拟图片 / 模拟视频(不花钱,仅用于测试)。在服务器 .env 里填 FAL_KEY 后重启 API 即可接通。"}
+        {status?.live ? "✅ 已配置 FAL_KEY,照片和视频走 fal.ai(一个 key 调用下面全部模型)" : own.length ? "✅ 照片已接通(模型见下面);⚠️ 视频还没接,网站上显示「即将开放」" : "⚠️ 还没配置 FAL_KEY,照片和视频目前用模拟图片 / 模拟视频(不花钱,仅用于测试)。在服务器 .env 里填 FAL_KEY 后重启 API 即可接通。"}
         <br /><b>语音识别:</b>{status?.stt === "mock" ? "⚠️ 模拟(设置 PROVIDER_STT=fal 用 fal 的 Whisper,或 PROVIDER_STT=openai + OPENAI_API_KEY 用 OpenAI 兼容接口)" : `✅ ${status?.stt}`}
         <br /><b>语音合成:</b>和数字人直播共用(MiniMax 语音,设置 PROVIDER_TTS=minimax);每个角色的音色在「角色管理」里选。
       </div>
@@ -81,26 +81,34 @@ export default function CompanionMedia() {
         <label className="flex items-center gap-2"><input type="checkbox" checked={v.voice.refundUnintelligible} onChange={(e) => setVoice({ refundUnintelligible: e.target.checked })} /> 听不懂时退还识别费</label>
       </div>
 
-      <div className="panel overflow-x-auto p-4">
-        <h2 className="mb-1 flex items-center justify-between font-semibold">📸 照片模型 <button className="btn-line" onClick={() => setV({ ...v, imageModels: [...v.imageModels, { ...EMPTY_IMG }] })}>+ 加一个模型</button></h2>
-        {own.length > 0 && <p className="mb-2 rounded bg-amber-50 p-2 text-xs text-amber-900" data-testid="own-models">现在没接 fal,聊天照片用画布的出图模型:{own.map((m) => `${m.label} ${m.credits} 积分`).join(" → ")}(上游成本 × 3,按这个顺序,出错自动换下一个)。下面的列表接上 fal 之后才生效。</p>}
-        <p className="mb-2 text-xs text-gray-500">角色照片以角色头像为参考图(保持同一张脸)。第一个开启的模型是默认模型。「接口地址」是 fal.ai 上的模型 ID,新版本上线后改这里即可(例如 bytedance/seedream/v5.5/edit)。</p>
-        <table className="w-full"><thead><tr>{["顺序", "开启", "显示名称", "标识", "fal 接口地址", "参考图字段", "价格(积分/张)", "约合", "备注(上游成本)", ""].map((h) => <th key={h} className="th">{h}</th>)}</tr></thead>
-          <tbody>{v.imageModels.map((m: any, i: number) => (
-            <tr key={i} className="border-t border-gray-50" data-testid={`img-row-${m.key || i}`}>
-              <td className="td whitespace-nowrap"><button onClick={() => move("imageModels", i, -1)}>↑</button> <button onClick={() => move("imageModels", i, 1)}>↓</button></td>
-              <td className="td"><input type="checkbox" checked={m.enabled} onChange={(e) => setImg(i, { enabled: e.target.checked })} /></td>
-              <td className="td"><input className="field w-36" value={m.label} onChange={(e) => setImg(i, { label: e.target.value })} /></td>
-              <td className="td"><input className="field w-24" value={m.key} onChange={(e) => setImg(i, { key: e.target.value })} /></td>
-              <td className="td"><input className="field w-64 font-mono text-xs" value={m.endpoint} onChange={(e) => setImg(i, { endpoint: e.target.value })} /></td>
-              <td className="td"><select className="field w-32" value={m.imageField} onChange={(e) => setImg(i, { imageField: e.target.value })}><option>image_urls</option><option>image_url</option></select></td>
-              <td className="td">{num(m.credits, (n) => setImg(i, { credits: n }))}</td>
-              <td className="td text-xs text-gray-500">{cents(m.credits)}</td>
-              <td className="td"><input className="field w-36 text-xs" value={m.note ?? ""} onChange={(e) => setImg(i, { note: e.target.value })} /></td>
-              <td className="td"><button className="text-rose-600" onClick={() => setV({ ...v, imageModels: v.imageModels.filter((_: any, j: number) => j !== i) })}>删除</button></td>
-            </tr>
-          ))}</tbody></table>
-      </div>
+      {own.length > 0 && (
+        <div className="panel p-4" data-testid="own-models">
+          <h2 className="mb-1 flex items-center justify-between font-semibold">📸 照片模型 <Link className="btn-line" href="/ai-models">改顺序 / 开关</Link></h2>
+          <p className="mb-2 text-xs text-gray-500">按这个顺序用,出错自动换下一个;价格 = 上游成本 × 3,按实际用到的模型收。</p>
+          <ol className="list-inside list-decimal space-y-1">{own.map((m) => <li key={m.key}>{m.label} · {m.credits} 积分 / 张 <span className="text-xs text-gray-500">≈ {cents(m.credits)}</span></li>)}</ol>
+        </div>
+      )}
+      {!own.length && (
+        <div className="panel overflow-x-auto p-4">
+          <h2 className="mb-1 flex items-center justify-between font-semibold">📸 照片模型 <button className="btn-line" onClick={() => setV({ ...v, imageModels: [...v.imageModels, { ...EMPTY_IMG }] })}>+ 加一个模型</button></h2>
+          <p className="mb-2 text-xs text-gray-500">角色照片以角色头像为参考图(保持同一张脸)。第一个开启的模型是默认模型。「接口地址」是 fal.ai 上的模型 ID,新版本上线后改这里即可(例如 bytedance/seedream/v5.5/edit)。</p>
+          <table className="w-full"><thead><tr>{["顺序", "开启", "显示名称", "标识", "fal 接口地址", "参考图字段", "价格(积分/张)", "约合", "备注(上游成本)", ""].map((h) => <th key={h} className="th">{h}</th>)}</tr></thead>
+            <tbody>{v.imageModels.map((m: any, i: number) => (
+              <tr key={i} className="border-t border-gray-50" data-testid={`img-row-${m.key || i}`}>
+                <td className="td whitespace-nowrap"><button onClick={() => move("imageModels", i, -1)}>↑</button> <button onClick={() => move("imageModels", i, 1)}>↓</button></td>
+                <td className="td"><input type="checkbox" checked={m.enabled} onChange={(e) => setImg(i, { enabled: e.target.checked })} /></td>
+                <td className="td"><input className="field w-36" value={m.label} onChange={(e) => setImg(i, { label: e.target.value })} /></td>
+                <td className="td"><input className="field w-24" value={m.key} onChange={(e) => setImg(i, { key: e.target.value })} /></td>
+                <td className="td"><input className="field w-64 font-mono text-xs" value={m.endpoint} onChange={(e) => setImg(i, { endpoint: e.target.value })} /></td>
+                <td className="td"><select className="field w-32" value={m.imageField} onChange={(e) => setImg(i, { imageField: e.target.value })}><option>image_urls</option><option>image_url</option></select></td>
+                <td className="td">{num(m.credits, (n) => setImg(i, { credits: n }))}</td>
+                <td className="td text-xs text-gray-500">{cents(m.credits)}</td>
+                <td className="td"><input className="field w-36 text-xs" value={m.note ?? ""} onChange={(e) => setImg(i, { note: e.target.value })} /></td>
+                <td className="td"><button className="text-rose-600" onClick={() => setV({ ...v, imageModels: v.imageModels.filter((_: any, j: number) => j !== i) })}>删除</button></td>
+              </tr>
+            ))}</tbody></table>
+        </div>
+      )}
 
       <div className="panel overflow-x-auto p-4">
         <h2 className="mb-1 flex items-center justify-between font-semibold">🎬 视频模型 <button className="btn-line" onClick={() => setV({ ...v, videoModels: [...v.videoModels, { ...EMPTY_VID }] })}>+ 加一个模型</button></h2>

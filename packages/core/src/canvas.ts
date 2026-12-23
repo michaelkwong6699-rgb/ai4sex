@@ -11,6 +11,7 @@ import { ProviderError, type ImageProvider, type VideoProvider } from "./provide
 import { pick } from "./i18n.js";
 import { ALL_OPEN, type ComingSoon } from "./coming-soon.js";
 import { canTryNext, imageCredits, modelsFrom } from "./image-models.js";
+import { inOrder } from "./ai-models.js";
 
 /**
  * 角色画布:用户用选择题生成角色图片(单人 / 双人 / 三人 / 多人 4–10 人),再把图片做成短视频,
@@ -75,7 +76,7 @@ export function createCanvas(db: DB, ledger: Ledger, settings: Settings, deps: {
 
   /** 出图上游自带的模型和每张的积分;没有就是空的,按后台的画布价格收 */
   async function imageModels(key?: string) {
-    const list = modelsFrom(deps.image.models ?? [], key);
+    const list = modelsFrom(inOrder(deps.image.models ?? [], (await settings.get("ai_models")).image), key);
     const { perUsd } = await settings.get("credits");
     return list.map((m) => ({ key: m.key, label: m.label, credits: imageCredits(m.usd, perUsd) }));
   }
