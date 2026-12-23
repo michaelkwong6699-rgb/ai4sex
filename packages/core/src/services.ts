@@ -23,7 +23,8 @@ import { mockVideo, type VideoProvider } from "./providers.js";
 import { ALL_OPEN, type ComingSoon } from "./coming-soon.js";
 import { imageInOrder } from "./image-models.js";
 import { ProviderError, type ChatProvider, type ImageProvider } from "./providers.js";
-import type { OrderStatus, PaymentProvider } from "./payments.js";
+import { PaymentError, type OrderStatus, type PaymentProvider } from "./payments.js";
+import { PAY_COINS } from "./pay-coins.js";
 import { normalizeLocale, pick } from "./i18n.js";
 import { cleanNickname, nicknameKey } from "./nickname.js";
 import { PORTRAIT_DAILY_LIMIT, portraitPrompt } from "./portrait.js";
@@ -54,6 +55,7 @@ export interface CoreDeps {
   portrait?: ImageProvider; // 后台生成角色形象图(默认和 image 相同)
   video?: VideoProvider;
   payments: PaymentProvider;
+  webUrl?: string; // 网站地址(付款页链接用)
   mediaDir: string;
   /** 远程媒体副本(Vercel Blob);不传时读环境变量 */
   mediaStore?: MediaStore;
@@ -1092,24 +1094,64 @@ export function createCore(deps: CoreDeps) {
   };
 
   // ========== 充值 ==========
+  const lastRefresh = new Map<string, number>(); // 订单 → 上次主动查询的时间
   const billing = {
     async packages() {
       return db.select().from(creditPackages).where(eq(creditPackages.isActive, true)).orderBy(asc(creditPackages.sort));
     },
-    async createOrder(input: { userId: string; packageId: string; channel: "web" | "telegram"; provider?: "telegram_stars" }) {
+    /** 用户现在能选的币种:填了收款地址、开着、支付服务已配置。null = 这个支付方式不用选币(模拟支付) */
+    async payCoins() {
+      const c = deps.payments.crypto;
+      if (!c) return null;
+      if (!c.ready) return [];
+      const s = await settings.get("crypto_payout");
+      return PAY_COINS.filter((p) => s[p.address] && s.coins[p.key]).map(({ key, coin, network }) => ({ key, coin, network }));
+    },
+    async createOrder(input: { userId: string; packageId: string; channel: "web" | "telegram"; provider?: "telegram_stars"; payCoin?: string }) {
       const u = await assertCanUse(input.userId);
       await accounts.requireVerifiedEmail(u.id);
       const [p] = await db.select().from(creditPackages).where(eq(creditPackages.id, input.packageId));
       if (!p || !p.isActive) throw new AppError("PACKAGE_NOT_FOUND", 404);
       const providerName = input.provider ?? deps.payments.name;
+      const crypto = input.provider ? undefined : deps.payments.crypto;
+      const coin = crypto && PAY_COINS.find((c) => c.key === input.payCoin);
+      if (crypto && !(coin && (await billing.payCoins())!.some((c) => c.key === coin.key))) throw new AppError("PAY_COIN_UNAVAILABLE", 409);
       const [o] = await db.insert(orders).values({
         userId: u.id, packageId: p.id, channel: input.channel, provider: providerName,
         amountUsdCents: p.priceUsdCents, credits: p.credits, bonusCredits: p.bonusCredits,
       }).returning();
       if (providerName === "telegram_stars") return { order: o!, payUrl: null };
+      if (crypto && coin) {
+        const payoutAddress = (await settings.get("crypto_payout"))[coin.address];
+        try {
+          const { paymentId, ...pay } = await crypto.create({ orderId: o!.id, amountUsdCents: p.priceUsdCents, description: `${p.credits} credits`, coin: coin.key, payoutAddress });
+          const payUrl = `${deps.webUrl ?? ""}/pay/${o!.id}`;
+          const [o2] = await db.update(orders).set({ payUrl, providerOrderId: paymentId, payCurrency: coin.key, payDetails: { coin: coin.key, payoutAddress, ...pay } }).where(eq(orders.id, o!.id)).returning();
+          return { order: o2!, payUrl };
+        } catch (e) {
+          await db.update(orders).set({ status: "failed" }).where(eq(orders.id, o!.id));
+          console.error("[pay] 建立付款失败", o!.id, (e as Error).message);
+          throw new AppError(e instanceof PaymentError ? e.code : "PAYMENT_UNAVAILABLE", 502);
+        }
+      }
       const inv = await deps.payments.createInvoice({ orderId: o!.id, amountUsdCents: p.priceUsdCents, description: `${p.name} · ${p.credits} credits` });
       const [o2] = await db.update(orders).set({ payUrl: inv.payUrl, providerOrderId: inv.providerOrderId }).where(eq(orders.id, o!.id)).returning();
       return { order: o2!, payUrl: inv.payUrl };
+    },
+    /** 付款页打开时主动查一次支付服务,防止到账通知丢了(同一订单 20 秒内只查一次) */
+    async refreshOrder(o: typeof orders.$inferSelect) {
+      const c = deps.payments.crypto;
+      if (!c?.ready || o.provider !== deps.payments.name || !o.payDetails || !o.providerOrderId || ["paid", "refunded", "failed"].includes(o.status)) return o;
+      if (Date.now() - (lastRefresh.get(o.id) ?? 0) < 20_000) return o;
+      if (lastRefresh.size > 5000) lastRefresh.clear();
+      lastRefresh.set(o.id, Date.now());
+      try {
+        const s = await c.status(o.providerOrderId);
+        return (await billing.applyPaymentUpdate({ provider: o.provider, eventKey: `${s.paymentId}:${s.status}`, orderId: o.id, ...s })).order;
+      } catch (e) {
+        console.error("[pay] 查询付款状态失败", o.id, (e as Error).message);
+        return o;
+      }
     },
     async orderById(id: string) {
       const [o] = await db.select().from(orders).where(eq(orders.id, id));
@@ -1137,16 +1179,24 @@ export function createCore(deps: CoreDeps) {
     async applyPaymentUpdate(input: {
       provider: string; eventKey: string; orderId: string; status: OrderStatus; payload?: unknown;
       payCurrency?: string; txHash?: string; paidAmount?: number; expectedAmount?: number; providerOrderId?: string;
+      paymentId?: string; parentPaymentId?: string;
     }) {
-      await db.insert(paymentEvents).values({ provider: input.provider, eventKey: input.eventKey, payload: input.payload ?? null }).onConflictDoNothing();
+      const [fresh] = await db.insert(paymentEvents).values({ provider: input.provider, eventKey: input.eventKey, payload: input.payload ?? null }).onConflictDoNothing().returning({ id: paymentEvents.id });
       const o = await billing.orderById(input.orderId);
       if (!o) throw new AppError("ORDER_NOT_FOUND", 404);
       if (o.provider !== input.provider) throw new AppError("PROVIDER_MISMATCH", 400);
 
       let status = input.status;
-      if (status === "partially_paid" && input.paidAmount && input.expectedAmount) {
+      const pay = o.payDetails;
+      // 自己建的链上付款:编号、币种都要和下单时一致。对不上的(转错币、往旧地址又付一次)不自动加积分,留记录给后台人工处理
+      if (pay && (input.paymentId !== o.providerOrderId || input.parentPaymentId || input.payCurrency?.toLowerCase() !== pay.coin)) {
+        if (fresh) await audit(null, "payment.needs_review", { type: "order", id: o.id }, { paymentId: o.providerOrderId, coin: pay.coin, amount: pay.payAmount }, { paymentId: input.paymentId, parentPaymentId: input.parentPaymentId, coin: input.payCurrency, amount: input.paidAmount, status });
+        return { order: o, credited: false };
+      }
+      const expected = pay ? Number(pay.payAmount) : input.expectedAmount; // 应付金额以下单时记录的为准
+      if ((status === "partially_paid" || (pay && status === "paid")) && (pay || (input.paidAmount && expected))) {
         const tol = (await settings.get("payments")).underpay_tolerance_pct;
-        if (input.paidAmount >= input.expectedAmount * (1 - tol / 100)) status = "paid";
+        status = (input.paidAmount ?? 0) >= expected! * (1 - tol / 100) ? "paid" : "partially_paid";
       }
       if (o.status === "refunded") return { order: o, credited: false };
       if (status === "refunded" && o.status === "paid") {
@@ -1399,7 +1449,7 @@ export function createCore(deps: CoreDeps) {
       const rows = await db.select({
         id: orders.id, userId: orders.userId, email: users.email, telegramUsername: users.telegramUsername, channel: orders.channel,
         provider: orders.provider, status: orders.status, amountUsdCents: orders.amountUsdCents, credits: orders.credits, bonusCredits: orders.bonusCredits,
-        payCurrency: orders.payCurrency, txHash: orders.txHash, createdAt: orders.createdAt, paidAt: orders.paidAt,
+        payCurrency: orders.payCurrency, payoutAddress: sql<string | null>`${orders.payDetails}->>'payoutAddress'`, txHash: orders.txHash, createdAt: orders.createdAt, paidAt: orders.paidAt,
       }).from(orders).leftJoin(users, eq(users.id, orders.userId)).where(where).orderBy(desc(orders.createdAt)).limit(50).offset((page - 1) * 50);
       const [{ n } = { n: 0 }] = await db.select({ n: count() }).from(orders).where(where);
       return { rows, total: Number(n), page };
@@ -1767,7 +1817,7 @@ export function createCore(deps: CoreDeps) {
     attune, userTier: (uid) => canvas.userTier(uid),
     tierRank: async (key) => (await settings.get("canvas")).tiers.findIndex((t) => t.key === key),
   });
-  return { db, ledger, settings, affiliate, canvas, attune, render, attuneBridge, region, gate, accounts, signup, emailVerify, passwordReset, mailer, chars, chat, billing, notices, admin: adminSvc, audit, saveMedia, mediaPath: resolveLocal, chatMedia: media };
+  return { db, ledger, settings, affiliate, canvas, attune, render, attuneBridge, region, gate, accounts, signup, emailVerify, passwordReset, mailer, chars, chat, billing, payments: deps.payments, notices, admin: adminSvc, audit, saveMedia, mediaPath: resolveLocal, chatMedia: media };
 }
 
 export type Core = ReturnType<typeof createCore>;

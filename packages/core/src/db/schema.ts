@@ -207,6 +207,7 @@ export const creditPackages = pgTable("credit_packages", {
   sort: integer("sort").notNull().default(0),
 });
 
+export interface PayDetails { coin: string; payAddress: string; payAmount: string; expiresAt: string | null; payoutAddress: string }
 export const orders = pgTable("orders", {
   id: uuid("id").primaryKey().defaultRandom(),
   userId: uuid("user_id").notNull(),
@@ -219,6 +220,7 @@ export const orders = pgTable("orders", {
   bonusCredits: integer("bonus_credits").notNull().default(0),
   providerOrderId: text("provider_order_id"),
   payUrl: text("pay_url"),
+  payDetails: jsonb("pay_details").$type<PayDetails>(), // 链上付款:付到哪、付多少、最终打到哪个收款地址(下单时的记录)
   payCurrency: text("pay_currency"),
   txHash: text("tx_hash"),
   raw: jsonb("raw"),

@@ -4,6 +4,7 @@ export * from "./ledger.js";
 export * from "./settings.js";
 export * from "./providers.js";
 export * from "./payments.js";
+export * from "./pay-coins.js";
 export * from "./i18n.js";
 export * from "./services.js";
 export * from "./affiliate.js";

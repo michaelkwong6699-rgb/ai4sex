@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
 import type { DB } from "./db/client.js";
+import type { PayCoinKey } from "./pay-coins.js";
 import { settings } from "./db/schema.js";
 
 /** 后台可配置的参数及默认值。价格、地区规则等都在这里,不写死在业务代码里。 */
@@ -86,6 +87,8 @@ export const DEFAULT_SETTINGS = {
   region: { blocked: ["CN"] as string[] },
   disclaimer_version: "2026-11-01",
   payments: { underpay_tolerance_pct: 1, package_bonus_valid_days: 365 },
+  // 加密货币收款地址(后台「收款设置」;留空 = 不收这条链)。改了只影响之后的新订单
+  crypto_payout: { trc20: "", bep20: "", coins: { usdttrc20: true, usdtbsc: true, usdcbsc: true } as Record<PayCoinKey, boolean> },
   // 推广联盟(v2)。比例用"万分比"(bp):100 bp = 1%。
   affiliate: {
     scheme: "A" as "A" | "B" | "off",

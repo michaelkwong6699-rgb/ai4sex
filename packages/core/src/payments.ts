@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import type { PayCoinKey } from "./pay-coins.js";
 
 /**
  * 支付适配层。
@@ -18,6 +19,34 @@ export interface CreateInvoiceInput {
 export interface PaymentProvider {
   name: string;
   createInvoice(input: CreateInvoiceInput): Promise<{ payUrl: string; providerOrderId: string }>;
+  /** 有这一项 = 用户先选币种,再在我们自己的付款页转账,钱打到后台填的收款地址 */
+  crypto?: CryptoPayments;
+}
+
+/** 一笔链上付款的最新情况(支付服务通知或主动查询) */
+export interface CryptoPaymentStatus {
+  paymentId: string;
+  /** 往旧地址重复付款时,原来那笔的编号 */
+  parentPaymentId?: string;
+  status: OrderStatus;
+  payCurrency?: string;
+  paidAmount?: number;
+  txHash?: string;
+  payload?: unknown;
+}
+
+export interface CryptoPayments {
+  ready: boolean; // 密钥都填了
+  sandbox: boolean; // 测试网
+  create(input: CreateInvoiceInput & { coin: PayCoinKey; payoutAddress: string }): Promise<{ paymentId: string; payAddress: string; payAmount: string; expiresAt: string | null }>;
+  status(paymentId: string): Promise<CryptoPaymentStatus>;
+  /** 后台「检查连接」:账户里开通了哪些币、每笔最低多少美元 */
+  coins(): Promise<{ key: PayCoinKey; enabled: boolean; minUsd: number | null }[]>;
+}
+
+/** 支付服务明确拒绝时抛出,code 会显示给用户(例如金额低于该网络的最低限额) */
+export class PaymentError extends Error {
+  constructor(public code: "PAY_BELOW_MINIMUM" | "PAYMENT_UNAVAILABLE", message?: string) { super(message ?? code); }
 }
 
 export function mockPayments(webUrl: string): PaymentProvider {

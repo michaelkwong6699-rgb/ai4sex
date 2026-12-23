@@ -10,7 +10,7 @@ import * as OTPAuth from "otpauth";
 import { and, eq, sql } from "drizzle-orm";
 import {
   mockCaptcha, missingCaptcha, type Captcha,
-  AffiliateError, AppError, AttuneError, CanvasError, LOCALES, schema, BridgeError, bridgeSecret, signToken, attuneLang, safeEqual, mapNowPaymentsStatus, normalizeLocale, verifyNowPaymentsSignature, type Core,
+  AffiliateError, AppError, AttuneError, CanvasError, LOCALES, schema, BridgeError, bridgeSecret, signToken, attuneLang, safeEqual, PAY_COINS, payoutAddressProblem, mapNowPaymentsStatus, normalizeLocale, verifyNowPaymentsSignature, type Core,
 } from "@ai4sex/core";
 
 export interface ApiConfig {
@@ -639,21 +639,25 @@ export async function buildApp(core: Core, cfg: ApiConfig) {
       balance: await core.ledger.balance(u.id),
       packages: (await core.billing.packages()).map((p) => ({ id: p.id, name: p.name, priceUsdCents: p.priceUsdCents, credits: p.credits, bonusCredits: p.bonusCredits })),
       orders: (await core.billing.myOrders(u.id)).map((o) => ({ id: o.id, status: o.status, amountUsdCents: o.amountUsdCents, credits: o.credits, bonusCredits: o.bonusCredits, provider: o.provider, createdAt: o.createdAt, payUrl: o.status === "pending" ? o.payUrl : null })),
+      payCoins: await core.billing.payCoins(),
     };
   });
 
   app.post("/api/orders", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (req) => {
     const u = await requireUser(req);
-    const body = z.object({ packageId: z.string().uuid() }).parse(req.body);
-    const r = await core.billing.createOrder({ userId: u.id, packageId: body.packageId, channel: "web" });
+    const body = z.object({ packageId: z.string().uuid(), payCoin: z.string().max(20).optional() }).parse(req.body);
+    const r = await core.billing.createOrder({ userId: u.id, packageId: body.packageId, channel: "web", payCoin: body.payCoin });
     return { orderId: r.order.id, payUrl: r.payUrl };
   });
 
   app.get("/api/orders/:id", async (req) => {
     const u = await requireUser(req);
-    const o = await core.billing.orderById((req.params as any).id);
-    if (!o || o.userId !== u.id) throw new AppError("ORDER_NOT_FOUND", 404);
-    return { order: { id: o.id, status: o.status, amountUsdCents: o.amountUsdCents, credits: o.credits, bonusCredits: o.bonusCredits, provider: o.provider } };
+    const found = await core.billing.orderById((req.params as any).id);
+    if (!found || found.userId !== u.id) throw new AppError("ORDER_NOT_FOUND", 404);
+    const o = await core.billing.refreshOrder(found);
+    const d = o.payDetails, c = PAY_COINS.find((x) => x.key === d?.coin);
+    const pay = d && c ? { coin: c.coin, network: c.network, address: d.payAddress, amount: d.payAmount, expiresAt: d.expiresAt } : null;
+    return { order: { id: o.id, status: o.status, amountUsdCents: o.amountUsdCents, credits: o.credits, bonusCredits: o.bonusCredits, provider: o.provider, pay } };
   });
 
   // 模拟支付(仅 PAYMENT_MODE=mock)
@@ -1147,6 +1151,36 @@ export async function buildApp(core: Core, cfg: ApiConfig) {
       production: cfg.production,
     };
   });
+  // 收款设置:钱最终打到哪个地址。只有超级管理员能改,改之前要再输一次登录密码
+  app.get("/admin-api/payout", async (req) => {
+    await requireAdmin(["finance"])(req);
+    const c = core.payments.crypto;
+    return { mode: cfg.paymentMode, ready: !!c?.ready, sandbox: !!c?.sandbox, payout: await core.settings.get("crypto_payout"), options: PAY_COINS };
+  });
+  app.put("/admin-api/payout", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (req) => {
+    const a = await requireAdmin([])(req);
+    const { password, ...value } = z.object({
+      trc20: z.string().trim().max(60), bep20: z.string().trim().max(60),
+      coins: z.object({ usdttrc20: z.boolean(), usdtbsc: z.boolean(), usdcbsc: z.boolean() }), password: z.string().max(200),
+    }).parse(req.body);
+    await core.admin.login(a.email, password).catch(async () => {
+      await core.audit(a.id, "payout.password_failed", undefined, null, null, req.ip);
+      throw new AppError("WRONG_PASSWORD", 403);
+    });
+    for (const network of ["trc20", "bep20"] as const) {
+      const problem = value[network] && payoutAddressProblem(network, value[network]);
+      if (problem) throw new AppError(problem, 400, { network });
+    }
+    await core.admin.saveSetting(a.id, "crypto_payout", value, req.ip);
+    return { ok: true };
+  });
+  app.post("/admin-api/payout/check", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (req) => {
+    await requireAdmin([])(req);
+    const c = core.payments.crypto;
+    if (!c?.ready) throw new AppError("PAYMENT_NOT_CONFIGURED", 409);
+    return { coins: await c.coins().catch((e) => { req.log.error({ err: (e as Error).message }, "payout check failed"); throw new AppError("PAYMENT_UNAVAILABLE", 502); }) };
+  });
+
   app.get("/admin-api/settings", async (req) => { await A(req); return { settings: await core.admin.getSettings(), telegramBot: cfg.telegramBotUsername?.() ?? null }; });
   app.put("/admin-api/settings/:key", async (req) => {
     const a = await requireAdmin([])(req); // 仅超级管理员

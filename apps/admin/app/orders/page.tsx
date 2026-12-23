@@ -36,7 +36,7 @@ export default function Orders() {
               <td className="td text-xs">{dt(o.createdAt)}</td><td className="td">{o.email ?? (o.telegramUsername ? `@${o.telegramUsername}` : o.userId.slice(0, 8))}</td>
               <td className="td">{o.channel === "web" ? "独立站" : "Telegram"}</td><td className="td">{o.provider}</td><td className="td">{usd(o.amountUsdCents)}</td>
               <td className="td">{o.credits}{o.bonusCredits ? `+${o.bonusCredits}` : ""}</td>
-              <td className="td max-w-48 truncate text-xs">{o.payCurrency ?? ""} {o.txHash ?? ""}</td>
+              <td className="td max-w-48 truncate text-xs">{o.payCurrency ?? ""} {o.txHash ?? ""}{o.payoutAddress && <div className="truncate text-gray-400" title={o.payoutAddress}>收款 {o.payoutAddress}</div>}</td>
               <td className={`td ${o.status === "paid" ? "text-emerald-600" : ""}`}>{ST[o.status] ?? o.status}</td><td className="td text-xs">{dt(o.paidAt)}</td>
               <td className="td">{o.status === "paid" && <button className="btn-line" onClick={() => refund(o)}>退款/拒付</button>}</td>
             </tr>))}</tbody>

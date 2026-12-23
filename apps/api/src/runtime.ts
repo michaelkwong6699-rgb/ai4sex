@@ -39,7 +39,7 @@ export async function createRuntime(opts: { here?: string } = {}) {
   const payments = paymentMode === "nowpayments"
     ? nowPayments({ apiKey: env.NOWPAYMENTS_API_KEY ?? "", sandbox: env.NOWPAYMENTS_SANDBOX !== "false", ipnUrl: `${apiPublicUrl}/api/webhooks/nowpayments`, webUrl })
     : mockPayments(webUrl);
-  const core = createCore({ db, chat: providers.chat, image: providers.image, portrait: providers.portrait, video: providers.video, payments, mediaDir, mediaStore, mediaBaseUrl: "/media", tts: media.tts, avatar: media.avatar, staticDir, media: chatMedia, comingSoon, mailer: mailerFromEnv() });
+  const core = createCore({ db, chat: providers.chat, image: providers.image, portrait: providers.portrait, video: providers.video, payments, webUrl, mediaDir, mediaStore, mediaBaseUrl: "/media", tts: media.tts, avatar: media.avatar, staticDir, media: chatMedia, comingSoon, mailer: mailerFromEnv() });
 
   await seed(core, { adminEmail: env.ADMIN_EMAIL ?? "admin@ai4sex.local", adminPassword: env.ADMIN_PASSWORD ?? "changeme123" });
 

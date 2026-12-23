@@ -14,7 +14,7 @@ const MENU: { group: string; items: [string, string][] }[] = [
   { group: "内容", items: [["/characters", "角色管理(大众情人)"], ["/companion-media", "聊天语音 · 照片 · 视频"], ["/companion-memory", "记忆与亲密度"], ["/generations", "上游调用记录"]] },
   { group: "角色画布", items: [["/canvas/creations", "画布作品"], ["/canvas/options", "选项库"], ["/canvas/settings", "价格与等级"]] },
   { group: "Ai4Live 直播(知音)", items: [["/attune/embed", "完整知音(嵌入版)"], ["/attune", "直播概览"], ["/attune/hosts", "官方数字人"], ["/attune/user-hosts", "用户主播"], ["/attune/library", "动作 · 场景 · 礼物"], ["/attune/sessions", "直播记录"], ["/attune/render", "语音与数字人视频"], ["/attune/settings", "Attune 设置"]] },
-  { group: "财务中心", items: [["/orders", "订单"], ["/packages", "积分包"], ["/withdrawals", "提现审核"], ["/reconcile", "每日对账"]] },
+  { group: "财务中心", items: [["/orders", "订单"], ["/packages", "积分包"], ["/payout", "收款设置"], ["/withdrawals", "提现审核"], ["/reconcile", "每日对账"]] },
   { group: "推广联盟", items: [["/affiliates/overview", "运营看板"], ["/affiliates/list", "联盟列表"], ["/affiliates/ranking", "联盟排名"], ["/affiliates/agents", "代理管理"], ["/affiliates/settings", "联盟设置"]] },
   { group: "内容运营", items: [["/announcements", "公告管理"]] },
   { group: "审计日志", items: [["/audit", "操作日志"], ["/login-logs", "登录日志"]] },
