@@ -1,6 +1,6 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { bridgeSecret, captchaFromEnv, mailerFromEnv, connectDb, createCore, mediaStoreFromEnv, providersFromEnv, mediaProvidersFromEnv, mediaRouterFromEnv, mockPayments, mockCaptcha, nowPayments, seed } from "@ai4sex/core";
+import { bridgeSecret, captchaFromEnv, comingSoonFor, mailerFromEnv, connectDb, createCore, mediaStoreFromEnv, providersFromEnv, mediaProvidersFromEnv, mediaRouterFromEnv, mockPayments, mockCaptcha, nowPayments, seed } from "@ai4sex/core";
 import { createBot } from "@ai4sex/bot";
 import { buildApp } from "./app.js";
 
@@ -32,12 +32,14 @@ export async function createRuntime(opts: { here?: string } = {}) {
   const providers = providersFromEnv();
   const media = mediaProvidersFromEnv();
   const chatMedia = mediaRouterFromEnv(providers.image); // 大众情人聊天:照片 / 视频(fal.ai 聚合)+ 语音识别
+  // 线上不卖占位内容:没接真实上游的照片 / 视频 / 语音显示「即将开放」;本地开发照常用模拟的
+  const comingSoon = production ? comingSoonFor({ image: providers.image, video: providers.video, tts: media.tts, media: chatMedia }) : undefined;
   const mediaStore = mediaStoreFromEnv();
   const staticDir = env.STATIC_DIR ?? path.join(here, "../static");
   const payments = paymentMode === "nowpayments"
     ? nowPayments({ apiKey: env.NOWPAYMENTS_API_KEY ?? "", sandbox: env.NOWPAYMENTS_SANDBOX !== "false", ipnUrl: `${apiPublicUrl}/api/webhooks/nowpayments`, webUrl })
     : mockPayments(webUrl);
-  const core = createCore({ db, chat: providers.chat, image: providers.image, portrait: providers.portrait, video: providers.video, payments, mediaDir, mediaStore, mediaBaseUrl: "/media", tts: media.tts, avatar: media.avatar, staticDir, media: chatMedia, mailer: mailerFromEnv() });
+  const core = createCore({ db, chat: providers.chat, image: providers.image, portrait: providers.portrait, video: providers.video, payments, mediaDir, mediaStore, mediaBaseUrl: "/media", tts: media.tts, avatar: media.avatar, staticDir, media: chatMedia, comingSoon, mailer: mailerFromEnv() });
 
   await seed(core, { adminEmail: env.ADMIN_EMAIL ?? "admin@ai4sex.local", adminPassword: env.ADMIN_PASSWORD ?? "changeme123" });
 

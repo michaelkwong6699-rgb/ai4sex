@@ -9,7 +9,7 @@ import type { DictKey } from "@/lib/dict";
 type Opt = { key: string; label: string; locked: boolean; minTier: string; ethnicities: string[] };
 type Tier = { key: string; label: string; rank: number; maxSeconds: number; paidCents: number; next: { key: string; minPaidCents: number; maxSeconds: number } | null };
 interface Options {
-  enabled: boolean; options: Record<string, Opt[]>; tier: Tier | null; tiers: { key: string; label: string; minPaidCents: number; maxSeconds: number }[];
+  enabled: boolean; comingSoon?: { image: boolean; video: boolean }; options: Record<string, Opt[]>; tier: Tier | null; tiers: { key: string; label: string; minPaidCents: number; maxSeconds: number }[];
   durations: number[]; resolution2kMinTier: string; maxGroupSize: number;
   prices: { image: Record<string, number>; videoPerSec: Record<string, Record<string, number>>; companion: number };
 }
@@ -88,6 +88,7 @@ export default function CanvasPage() {
     const code = e instanceof ApiError ? e.code : "";
     if (code === "INSUFFICIENT_CREDITS") return t("no_credits");
     if (code === "CONTENT_BLOCKED") return t("err_blocked");
+    if (code === "COMING_SOON") return t("coming_soon");
     if (code.startsWith("UPSTREAM")) return t("err_refunded");
     const k = `cv_err_${code}` as DictKey;
     const v = t(k);
@@ -221,6 +222,7 @@ export default function CanvasPage() {
           {result.mediaUrl && <img src={result.mediaUrl} alt="" className="mx-auto max-h-[480px] rounded-xl" />}
           <div className="space-y-3">
             <div className="font-semibold">🎬 {t("cv_make_video")}</div>
+            {o.comingSoon?.video ? <button className="btn-ghost w-full" disabled data-testid="cv-video-soon">🔒 {t("coming_soon")}</button> : <>
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-sm text-white/60">{t("cv_duration")}</span>
               {o.durations.map((d) => {
@@ -238,6 +240,7 @@ export default function CanvasPage() {
               })}
             </div>
             <button className="btn-primary w-full" disabled={busy} onClick={makeVideo} data-testid="cv-video">{t("cv_video_go", { n: videoPrice })}</button>
+            </>}
           </div>
           {result.persons === 1 && (
             <div className="space-y-2 border-t border-white/10 pt-4">
@@ -280,8 +283,8 @@ export default function CanvasPage() {
       <div className="fixed inset-x-0 bottom-0 z-30 border-t border-white/10 bg-[#0d0a12]/95 p-3 backdrop-blur">
         <div className="mx-auto flex max-w-3xl items-center gap-3">
           <div className="text-xs text-white/60">{t(`cv_${size}` as DictKey)}{size === "group" ? ` · ${t("cv_group_count", { n: count })}` : ""}</div>
-          <button className="btn-primary ms-auto" disabled={busy} onClick={generate} data-testid="cv-generate">
-            {busy ? t("cv_generating") : result ? `${t("cv_again")} · ${imagePrice} 💎` : t("cv_generate", { n: imagePrice })}
+          <button className="btn-primary ms-auto" disabled={busy || o.comingSoon?.image} onClick={generate} data-testid="cv-generate">
+            {o.comingSoon?.image ? `🔒 ${t("coming_soon")}` : busy ? t("cv_generating") : result ? `${t("cv_again")} · ${imagePrice} 💎` : t("cv_generate", { n: imagePrice })}
           </button>
         </div>
       </div>

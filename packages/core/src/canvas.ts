@@ -9,6 +9,7 @@ import { InsufficientCreditsError } from "./ledger.js";
 import type { Settings } from "./settings.js";
 import { ProviderError, type ImageProvider, type VideoProvider } from "./providers.js";
 import { pick } from "./i18n.js";
+import { ALL_OPEN, type ComingSoon } from "./coming-soon.js";
 
 /**
  * 角色画布:用户用选择题生成角色图片(单人 / 双人 / 三人 / 多人 4–10 人),再把图片做成短视频,
@@ -39,10 +40,12 @@ type Opt = typeof canvasOptions.$inferSelect;
 export function createCanvas(db: DB, ledger: Ledger, settings: Settings, deps: {
   image: ImageProvider; video: VideoProvider; saveMedia: (data: Buffer, mime: string) => Promise<{ url: string; file: string }>;
   mediaDir: string; onConsumed?: (userId: string) => Promise<unknown>;
+  comingSoon?: ComingSoon;
   /** 本地没有这个文件时从远程存储取回(Vercel 多实例) */
   hydrate?: (file: string) => Promise<boolean>;
 }) {
   const cfg = () => settings.get("canvas");
+  const soon = deps.comingSoon ?? ALL_OPEN;
 
   async function tierRank(key: string) {
     const c = await cfg();
@@ -150,7 +153,7 @@ export function createCanvas(db: DB, ledger: Ledger, settings: Settings, deps: {
         videoPerSec: Object.fromEntries((["768p", "2k"] as const).map((r) => [r, { single: c.prices.singleVideoPerSec[r], duo: c.prices.duoVideoPerSec[r], trio: Math.ceil(c.prices.duoVideoPerSec[r]! * c.prices.trioMultiplier * 100) / 100, group: Math.ceil(c.prices.duoVideoPerSec[r]! * c.prices.groupMultiplier * 100) / 100 }])),
       };
       return {
-        enabled: c.enabled, options: grouped, tier, tiers: c.tiers.map((t) => ({ key: t.key, label: t.label, minPaidCents: t.minPaidCents, maxSeconds: t.maxSeconds })),
+        enabled: c.enabled, comingSoon: { image: soon.canvasImage, video: soon.canvasVideo }, options: grouped, tier, tiers: c.tiers.map((t) => ({ key: t.key, label: t.label, minPaidCents: t.minPaidCents, maxSeconds: t.maxSeconds })),
         durations: c.durations, resolution2kMinTier: c.resolution2kMinTier, maxGroupSize: c.maxGroupSize, prices,
       };
     },
@@ -161,6 +164,7 @@ export function createCanvas(db: DB, ledger: Ledger, settings: Settings, deps: {
       if (!c.enabled) throw new CanvasError("CANVAS_DISABLED", 503);
       const [dup] = await db.select().from(canvasCreations).where(eq(canvasCreations.requestId, requestId));
       if (dup) return dup;
+      if (soon.canvasImage) throw new CanvasError("COMING_SOON", 403);
       const tier = await userTier(userId);
       const { prompt } = await buildPrompt(spec, tier.rank);
       const n = spec.persons.length;
@@ -193,6 +197,7 @@ export function createCanvas(db: DB, ledger: Ledger, settings: Settings, deps: {
       if (!c.enabled) throw new CanvasError("CANVAS_DISABLED", 503);
       const [dup] = await db.select().from(canvasCreations).where(eq(canvasCreations.requestId, requestId));
       if (dup) return dup;
+      if (soon.canvasVideo) throw new CanvasError("COMING_SOON", 403);
       const [src] = await db.select().from(canvasCreations).where(eq(canvasCreations.id, sourceId));
       if (!src || src.userId !== userId || src.kind !== "image" || src.status !== "done") throw new CanvasError("SOURCE_NOT_FOUND", 404);
       if (!c.durations.includes(seconds)) throw new CanvasError("INVALID_DURATION");

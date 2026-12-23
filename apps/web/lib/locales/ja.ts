@@ -176,6 +176,7 @@ const more: Record<string, string> = {
   "cv_back": "戻る",
   "cv_generate": "画像を生成 · {n} 💎",
   "cv_generating": "画像を作成中…",
+  "coming_soon": "近日公開",
   "cv_make_video": "動画にする",
   "cv_duration": "長さ",
   "cv_resolution": "画質",

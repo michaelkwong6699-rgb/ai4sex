@@ -19,6 +19,7 @@ interface Media {
   durations: number[];
   tier: { key: string; label: string; maxSeconds: number; next: { label: string; maxSeconds: number } | null };
   voiceReply: boolean;
+  comingSoon?: { photo: boolean; video: boolean; voice: boolean };
 }
 type Panel = null | "photo" | "video";
 
@@ -102,6 +103,7 @@ export default function ChatPage({ params }: { params: Promise<{ slug: string }>
     if (code === "INSUFFICIENT_CREDITS" && me?.needsEmailVerify && bonus > 0) setNotice({ kind: "verify", text: authT(locale, "verify_bonus", { n: bonus }) }); // 新用户还没领注册积分:先领,不用急着充值
     else if (code === "INSUFFICIENT_CREDITS") setNotice({ kind: "credits", text: t("no_credits") });
     else if (code === "CONTENT_BLOCKED") setNotice({ kind: "error", text: t("err_blocked") });
+    else if (code === "COMING_SOON") setNotice({ kind: "error", text: t("coming_soon") });
     else if (code.startsWith("UPSTREAM")) setNotice({ kind: "error", text: t("err_refunded") });
     else if (code === "DURATION_LOCKED") setNotice({ kind: "credits", text: t("vd_upgrade", { sec: seconds, tier: data?.next?.label ?? "" }) });
     else if (code === "VOICE_TOO_LONG") setNotice({ kind: "error", text: t("err_voice_long", { n: media?.voice.maxInputSeconds ?? 60 }) });
@@ -289,16 +291,17 @@ export default function ChatPage({ params }: { params: Promise<{ slug: string }>
       )}
 
       <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
-        <button type="button" onClick={() => setPanel(panel === "photo" ? null : "photo")} disabled={busy} className="btn-ghost !px-3 !py-1.5" data-testid="photo">📸 {t("ask_photo")}</button>
-        <button type="button" onClick={() => setPanel(panel === "video" ? null : "video")} disabled={busy} className="btn-ghost !px-3 !py-1.5" data-testid="video">🎬 {t("vd_title")}</button>
-        {media?.voice.enabled && (
+        <button type="button" onClick={() => setPanel(panel === "photo" ? null : "photo")} disabled={busy || media?.comingSoon?.photo} className="btn-ghost !px-3 !py-1.5" data-testid="photo">📸 {t("ask_photo")}{media?.comingSoon?.photo && ` · ${t("coming_soon")}`}</button>
+        <button type="button" onClick={() => setPanel(panel === "video" ? null : "video")} disabled={busy || media?.comingSoon?.video} className="btn-ghost !px-3 !py-1.5" data-testid="video">🎬 {t("vd_title")}{media?.comingSoon?.video && ` · ${t("coming_soon")}`}</button>
+        {media?.voice.enabled && media.comingSoon?.voice && <span className="ms-auto text-white/40" data-testid="voice-soon">🔊 {t("vr_toggle")} · {t("coming_soon")}</span>}
+        {media?.voice.enabled && !media.comingSoon?.voice && (
           <label className="ms-auto flex cursor-pointer items-center gap-2 text-white/70" title={t("voice_cost", { i: media.voice.inputCredits, c: media.chatPrice, r: media.voice.replyCredits })}>
             <input type="checkbox" checked={media.voiceReply} onChange={toggleVoiceReply} data-testid="voice-reply" /> 🔊 {t("vr_toggle")} <span className="text-white/40">({t("vr_each", { n: media.voice.replyCredits })})</span>
           </label>
         )}
       </div>
       <form onSubmit={send} className="mt-2 flex gap-2">
-        {media?.voice.enabled && (
+        {media?.voice.enabled && !media.comingSoon?.voice && (
           rec
             ? <button type="button" onClick={stopRecording} className="btn-primary shrink-0 animate-pulse" data-testid="mic-stop">⏹ {t("recording", { s: rec.elapsed, max: media.voice.maxInputSeconds })}</button>
             : <button type="button" onClick={startRecording} disabled={busy} className="btn-ghost shrink-0" title={`${t("mic_tap")} · ${t("voice_cost", { i: media.voice.inputCredits, c: media.chatPrice, r: media.voice.replyCredits })}`} data-testid="mic">🎙</button>

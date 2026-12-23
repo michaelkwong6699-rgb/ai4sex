@@ -20,6 +20,7 @@ import { createAttuneBridge } from "./attune-bridge.js";
 import { mediaStoreFromEnv, type MediaStore } from "./media-store.js";
 import { mockAvatarVideo, mockTts, type AvatarVideoProvider, type TtsProvider } from "./media-providers.js";
 import { mockVideo, type VideoProvider } from "./providers.js";
+import { ALL_OPEN, type ComingSoon } from "./coming-soon.js";
 import { ProviderError, type ChatProvider, type ImageProvider } from "./providers.js";
 import type { OrderStatus, PaymentProvider } from "./payments.js";
 import { normalizeLocale, pick } from "./i18n.js";
@@ -59,6 +60,7 @@ export interface CoreDeps {
   tts?: TtsProvider;
   avatar?: AvatarVideoProvider;
   staticDir?: string; // /static/ 对应的本地目录(数字人形象图)
+  comingSoon?: ComingSoon; // 对外显示「即将开放」的功能(默认全部可用)
   media?: MediaRouter; // 大众情人聊天的照片 / 视频 / 语音识别(默认模拟)
   mailer?: Mailer; // 发验证码邮件(默认模拟,存在内存发件箱)
 }
@@ -74,10 +76,11 @@ export function createCore(deps: CoreDeps) {
   const ledger = createLedger(db);
   const settings = createSettings(db);
   const portraits = deps.portrait ?? deps.image;
+  const soon = deps.comingSoon ?? ALL_OPEN;
   const affiliate = createAffiliate(db, ledger, settings);
   const mediaStore: MediaStore = deps.mediaStore ?? mediaStoreFromEnv();
   const canvas = createCanvas(db, ledger, settings, {
-    image: deps.image, video: deps.video ?? mockVideo, mediaDir: deps.mediaDir,
+    image: deps.image, video: deps.video ?? mockVideo, mediaDir: deps.mediaDir, comingSoon: soon,
     saveMedia: (data, mime) => saveMedia(data, mime), onConsumed: (uid) => affiliate.releaseForBuyer(uid),
     hydrate: (file) => mediaStore.hydrate(file),
   });
@@ -838,7 +841,8 @@ export function createCore(deps: CoreDeps) {
         videoModels: cfg.videoModels.filter((m) => m.enabled).map((m) => ({ key: m.key, label: m.label, creditsPerSec: m.creditsPerSec, maxSeconds: m.maxSeconds })),
         durations: cfg.videoDurations,
         tier: { key: tier.key, label: tier.label, maxSeconds: tier.maxSeconds, next: tier.next },
-        voiceReply: !!u?.voiceReply,
+        voiceReply: !!u?.voiceReply && !soon.voice,
+        comingSoon: { photo: soon.chatPhoto, video: soon.chatVideo, voice: soon.voice },
       };
     },
     async setVoiceReply(userId: string, on: boolean) {
@@ -855,7 +859,7 @@ export function createCore(deps: CoreDeps) {
       const again = await replied(conv.id, input.requestId);
       if (again) return { message: again.message, balance: await ledger.balance(u.id), price: 0, audioUrl: again.meta.audioUrl ?? null, memoryReset: false, intimacyUp: null };
       const cfg = await mediaCfg();
-      const wantVoice = cfg.voice.enabled && (input.voice ?? u.voiceReply);
+      const wantVoice = cfg.voice.enabled && !soon.voice && (input.voice ?? u.voiceReply);
       // 要语音回复时,先确认余额够付文字 + 语音,避免文字扣了、语音不够
       if (wantVoice) { const b = await ledger.balance(u.id); if (b.total < (await settings.get("prices")).chat_message + cfg.voice.replyCredits) throw new AppError("INSUFFICIENT_CREDITS", 402); }
       const { text: reply, price } = await textReply(u, c, text, u.locale, input.requestId);
@@ -876,6 +880,7 @@ export function createCore(deps: CoreDeps) {
     async voice(input: { userId: string; characterId: string; audio: Buffer; mime: string; requestId: string; channel: "web" | "telegram" }) {
       const cfg = await mediaCfg();
       if (!cfg.voice.enabled) throw new AppError("VOICE_DISABLED", 403);
+      if (soon.voice) throw new AppError("COMING_SOON", 403);
       const { u, c } = await charCheck(input.userId, input.characterId);
       if (input.audio.length < 32) throw new AppError("VOICE_EMPTY");
       const sec = await audioSeconds(input.audio, input.mime);
@@ -919,6 +924,7 @@ export function createCore(deps: CoreDeps) {
     /** 角色发照片:用户选模型(价格各不同),以角色头像为参考图保持同一张脸,可附一句要求(穿什么、在哪里) */
     async photo(input: { userId: string; characterId: string; requestId: string; channel: "web" | "telegram"; model?: string; prompt?: string }) {
       const { u, c } = await charCheck(input.userId, input.characterId);
+      if (soon.chatPhoto) throw new AppError("COMING_SOON", 403);
       const cfg = await mediaCfg();
       const enabled = cfg.imageModels.filter((m) => m.enabled);
       const model = input.model ? enabled.find((m) => m.key === input.model) : enabled[0];
@@ -958,6 +964,7 @@ export function createCore(deps: CoreDeps) {
      */
     async video(input: { userId: string; characterId: string; model: string; seconds: number; prompt?: string; requestId: string; channel: "web" | "telegram" }) {
       const { u, c } = await charCheck(input.userId, input.characterId);
+      if (soon.chatVideo) throw new AppError("COMING_SOON", 403);
       const cfg = await mediaCfg();
       const model = cfg.videoModels.find((m) => m.enabled && m.key === input.model);
       if (!model) throw new AppError("MODEL_NOT_AVAILABLE", 400);

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from "vitest";
 import os from "node:os";
 import http from "node:http";
 import path from "node:path";
@@ -144,6 +144,21 @@ describe("聊天、照片、余额", () => {
     expect(u.last("sendPhoto").has_spoiler).toBe(true);
     await u.text("/balance");
     expect(u.last().text).toContain("23"); // 30 - 1 - 6
+  });
+
+  it("即将开放的照片、视频和语音:直接说明,不出模型菜单,也不扣积分", async () => {
+    const u = user(2209, "zh-hans");
+    await u.ready();
+    await u.tap("pick:sofia");
+    const original = core.chat.options.bind(core.chat);
+    const spy = vi.spyOn(core.chat, "options").mockImplementation(async (id) => ({ ...(await original(id)), comingSoon: { photo: true, video: true, voice: true } }));
+    try {
+      for (const b of ["photo", "video", "voice", "ph:seedream", "vm:minimax-h3"]) {
+        await u.tap(b);
+        expect(u.last().text, b).toBe(STRINGS["zh-CN"]!.coming_soon);
+        expect(u.last().reply_markup?.inline_keyboard?.flat().some((x: any) => /^(ph|vm):/.test(x.callback_data)) ?? false).toBe(false);
+      }
+    } finally { spy.mockRestore(); }
   });
 
   it("上游失败 / 超时 / 被拒都提示并退还积分", async () => {

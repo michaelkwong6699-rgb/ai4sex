@@ -136,6 +136,7 @@ export function createBot(core: Core, opts: BotOptions) {
       if (e.code === "DUPLICATE_REQUEST") return; // Telegram 重复推送同一条消息:已经处理过,不再回复
       if (e.code === "INSUFFICIENT_CREDITS") return ctx.reply(t(locale, "no_credits"), { reply_markup: new InlineKeyboard().text(t(locale, "topup_btn"), "topup") });
       if (e.code === "CONTENT_BLOCKED") return ctx.reply(t(locale, "err_blocked"));
+      if (e.code === "COMING_SOON") return ctx.reply(t(locale, "coming_soon"));
       if (e.code === "UPSTREAM_ERROR" || e.code === "UPSTREAM_TIMEOUT") return ctx.reply(t(locale, "err_upstream"));
       if (e.code === "AGE_GATE_REQUIRED") return sendGate(ctx, locale);
       if (e.code === "ACCOUNT_BANNED") return ctx.reply(t(locale, "banned"));
@@ -200,7 +201,8 @@ export function createBot(core: Core, opts: BotOptions) {
     if (!u) return;
     const c = await currentCharacter(u.id);
     if (!c) return sendCharacters(ctx, u.locale, u.id);
-    const models = (await core.chat.options(u.id)).imageModels;
+    const { imageModels: models, comingSoon } = await core.chat.options(u.id);
+    if (comingSoon.photo) return ctx.reply(t(u.locale, "coming_soon"), { reply_markup: mainKeyboard(u.locale) });
     if (!modelKey && models.length > 1) {
       const kb = new InlineKeyboard();
       models.forEach((m, i) => { if (i > 0) kb.row(); kb.text(`${m.label} · ${m.credits} 💎`, `ph:${m.key}`); });
@@ -224,8 +226,10 @@ export function createBot(core: Core, opts: BotOptions) {
     const u = await guard(ctx);
     if (!u) return;
     if (!(await currentCharacter(u.id))) return sendCharacters(ctx, u.locale, u.id);
+    const { videoModels, comingSoon } = await core.chat.options(u.id);
+    if (comingSoon.video) return ctx.reply(t(u.locale, "coming_soon"), { reply_markup: mainKeyboard(u.locale) });
     const kb = new InlineKeyboard();
-    (await core.chat.options(u.id)).videoModels.forEach((m, i) => { if (i > 0) kb.row(); kb.text(`${m.label} · ${m.creditsPerSec} 💎/s`, `vm:${m.key}`); });
+    videoModels.forEach((m, i) => { if (i > 0) kb.row(); kb.text(`${m.label} · ${m.creditsPerSec} 💎/s`, `vm:${m.key}`); });
     await ctx.reply(t(u.locale, "pick_video_model"), { reply_markup: kb });
   }
   bot.command("video", doVideo);
@@ -235,6 +239,7 @@ export function createBot(core: Core, opts: BotOptions) {
     const u = await guard(ctx);
     if (!u) return;
     const o = await core.chat.options(u.id);
+    if (o.comingSoon.video) { await ctx.reply(t(u.locale, "coming_soon"), { reply_markup: mainKeyboard(u.locale) }); return; }
     const m = o.videoModels.find((x) => x.key === ctx.match![1]);
     if (!m) { await ctx.reply(t(u.locale, "model_unavailable")); return; }
     const kb = new InlineKeyboard();
@@ -271,6 +276,7 @@ export function createBot(core: Core, opts: BotOptions) {
   async function toggleVoice(ctx: Context) {
     const u = await guard(ctx);
     if (!u) return;
+    if ((await core.chat.options(u.id)).comingSoon.voice) return ctx.reply(t(u.locale, "coming_soon"), { reply_markup: mainKeyboard(u.locale) });
     const on = !u.voiceReply;
     await core.chat.setVoiceReply(u.id, on);
     const c = await currentCharacter(u.id);
@@ -398,6 +404,7 @@ export function createBot(core: Core, opts: BotOptions) {
     if (!c) { await ctx.reply(t(u.locale, "pick_first")); return sendCharacters(ctx, u.locale, u.id); }
     const cfg = await core.settings.get("companion_media");
     if (!cfg.voice.enabled) { await ctx.reply(t(u.locale, "voice_disabled")); return; }
+    if ((await core.chat.options(u.id)).comingSoon.voice) { await ctx.reply(t(u.locale, "coming_soon")); return; }
     const v = ctx.message.voice ?? ctx.message.audio!;
     if ((v.duration ?? 0) > cfg.voice.maxInputSeconds) { await ctx.reply(t(u.locale, "voice_too_long", { n: cfg.voice.maxInputSeconds })); return; }
     await ctx.replyWithChatAction("typing");

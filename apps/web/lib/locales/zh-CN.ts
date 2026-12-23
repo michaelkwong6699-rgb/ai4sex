@@ -45,7 +45,7 @@ const dict: Dict = {
   cv_cat_face: "脸型", cv_cat_body: "身材", cv_cat_outfit: "服装", cv_cat_era: "时代", cv_cat_scene: "场景", cv_cat_action: "动作",
   cv_era_hint: "时代选项会根据所选的种族变化。",
   cv_next: "下一步", cv_back: "上一步", cv_generate: "生成图片 · {n} 💎", cv_generating: "正在生成图片……",
-  cv_make_video: "做成视频", cv_duration: "时长", cv_resolution: "清晰度", cv_video_go: "生成视频 · {n} 💎",
+  coming_soon: "即将开放", cv_make_video: "做成视频", cv_duration: "时长", cv_resolution: "清晰度", cv_video_go: "生成视频 · {n} 💎",
   cv_video_queued: "视频生成中(通常 1–3 分钟),完成后在「我的作品」查看。",
   cv_set_companion: "设为我的伴侣", cv_companion_name: "名字", cv_personality: "性格", cv_create_companion: "创建伴侣",
   cv_p_sweet: "甜美", cv_p_confident: "自信", cv_p_shy: "害羞", cv_p_passionate: "热情", cv_p_intellectual: "知性",
