@@ -49,7 +49,9 @@ export interface ChatResult { text: string; provider: string; model: string; cos
 export interface ImageResult { data: Buffer; mime: string; provider: string; model: string; costUsdMicros: number }
 
 export interface ChatProvider { name: string; chat(input: ChatInput): Promise<ChatResult> }
-export interface ImageProvider { name: string; model?: string; /** 一张图的美元价(只用于后台显示) */ usdPerImage?: number; image(prompt: string): Promise<ImageResult> }
+/** 一个可选的出图模型。usd = 上游一张图的美元价 */
+export interface ImageModelInfo { key: string; label: string; usd: number }
+export interface ImageProvider { name: string; model?: string; /** 一张图的美元价(只用于后台显示) */ usdPerImage?: number; /** 有多个模型可选时:按优先顺序排,第一个是默认 */ models?: ImageModelInfo[]; image(prompt: string, model?: string): Promise<ImageResult> }
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const placeholderDir = () => process.env.PLACEHOLDER_DIR ?? path.resolve(here, "../assets/placeholders");

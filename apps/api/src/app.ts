@@ -503,8 +503,8 @@ export async function buildApp(core: Core, cfg: ApiConfig) {
   app.post("/api/canvas/image", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (req) => {
     const u = await requireUser(req);
     if (await core.gate.needsConfirm(u)) throw new AppError("AGE_GATE_REQUIRED", 403);
-    const body = z.object({ spec: specSchema, requestId: z.string().min(8).max(64) }).parse(req.body);
-    const c = await core.canvas.createImage(u.id, body.spec, `web:${u.id}:${body.requestId}`);
+    const body = z.object({ spec: specSchema, requestId: z.string().min(8).max(64), model: z.string().max(40).optional() }).parse(req.body);
+    const c = await core.canvas.createImage(u.id, body.spec, `web:${u.id}:${body.requestId}`, body.model);
     return { creation: pubCreation(c), balance: await core.ledger.balance(u.id) };
   });
   app.post("/api/canvas/video", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (req) => {
@@ -1121,7 +1121,7 @@ export async function buildApp(core: Core, cfg: ApiConfig) {
   });
 
   const settingKeys = z.enum(["credits", "prices", "signup_bonus", "region", "disclaimer_version", "payments", "telegram", "affiliate", "canvas", "attune", "render", "attune_embed", "companion_media", "auth", "companion_memory", "companion_intimacy"]);
-  app.get("/admin-api/companion-media/status", async (req) => { await A(req); return { live: !!cfg.mediaLive, stt: cfg.sttName ?? "mock" }; });
+  app.get("/admin-api/companion-media/status", async (req) => { await A(req); const own = await core.canvas.imageModels(); return { live: !!cfg.mediaLive, stt: cfg.sttName ?? "mock", ...(own.length ? { imageModels: own } : {}) }; });
   // 角色互动记忆:设置 + 统计;客服手动清零
   app.get("/admin-api/companion-memory", async (req) => {
     await A(req);

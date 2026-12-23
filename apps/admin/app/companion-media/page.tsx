@@ -14,7 +14,8 @@ export default function CompanionMedia() {
   const [orig, setOrig] = useState("");
   const [perUsd, setPerUsd] = useState(20);
   const [tiers, setTiers] = useState<any[]>([]);
-  const [status, setStatus] = useState<{ live: boolean; stt: string } | null>(null);
+  const [status, setStatus] = useState<{ live: boolean; stt: string; imageModels?: { key: string; label: string; credits: number }[] } | null>(null);
+  const own = status && !status.live ? status.imageModels ?? [] : [];
   const [msg, setMsg] = useState("");
   const load = () => api("/settings").then((r) => {
     setV(r.settings.companion_media); setOrig(JSON.stringify(r.settings.companion_media));
@@ -82,6 +83,7 @@ export default function CompanionMedia() {
 
       <div className="panel overflow-x-auto p-4">
         <h2 className="mb-1 flex items-center justify-between font-semibold">📸 照片模型 <button className="btn-line" onClick={() => setV({ ...v, imageModels: [...v.imageModels, { ...EMPTY_IMG }] })}>+ 加一个模型</button></h2>
+        {own.length > 0 && <p className="mb-2 rounded bg-amber-50 p-2 text-xs text-amber-900" data-testid="own-models">现在没接 fal,聊天照片用画布的出图模型:{own.map((m) => `${m.label} ${m.credits} 积分`).join(" → ")}(上游成本 × 3,按这个顺序,出错自动换下一个)。下面的列表接上 fal 之后才生效。</p>}
         <p className="mb-2 text-xs text-gray-500">角色照片以角色头像为参考图(保持同一张脸)。第一个开启的模型是默认模型。「接口地址」是 fal.ai 上的模型 ID,新版本上线后改这里即可(例如 bytedance/seedream/v5.5/edit)。</p>
         <table className="w-full"><thead><tr>{["顺序", "开启", "显示名称", "标识", "fal 接口地址", "参考图字段", "价格(积分/张)", "约合", "备注(上游成本)", ""].map((h) => <th key={h} className="th">{h}</th>)}</tr></thead>
           <tbody>{v.imageModels.map((m: any, i: number) => (

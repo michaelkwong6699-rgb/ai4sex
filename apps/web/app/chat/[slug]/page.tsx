@@ -15,6 +15,7 @@ interface Media {
   chatPrice: number;
   voice: { enabled: boolean; inputCredits: number; replyCredits: number; maxInputSeconds: number; languages: string[] };
   imageModels: { key: string; label: string; credits: number }[];
+  imageFallback?: boolean;
   videoModels: { key: string; label: string; creditsPerSec: number; maxSeconds: number }[];
   durations: number[];
   tier: { key: string; label: string; maxSeconds: number; next: { label: string; maxSeconds: number } | null };
@@ -261,6 +262,7 @@ export default function ChatPage({ params }: { params: Promise<{ slug: string }>
                 className={`rounded-full border px-3 py-1 text-sm ${photoModel === m.key ? "border-rose-400 bg-rose-500/20" : "border-white/15 text-white/70"}`}>{m.label} · {t("per_photo", { n: m.credits })}</button>
             ))}
           </div>
+          {media.imageFallback && <p className="text-xs text-white/60">{t("im_fallback")}</p>}
           <input className="input" value={extra} onChange={(e) => setExtra(e.target.value)} placeholder={t("ph_prompt")} maxLength={300} />
           <div className="flex gap-2"><button type="button" className="btn-primary" disabled={busy || !pm} onClick={photo} data-testid="photo-go">{t("ph_go", { n: pm?.credits ?? 0 })}</button><button type="button" className="btn-ghost" onClick={() => setPanel(null)}>{t("cancel")}</button></div>
         </div>

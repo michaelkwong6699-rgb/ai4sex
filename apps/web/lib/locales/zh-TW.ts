@@ -45,7 +45,7 @@ const dict: Dict = {
   cv_cat_face: "臉型", cv_cat_body: "身材", cv_cat_outfit: "服裝", cv_cat_era: "時代", cv_cat_scene: "場景", cv_cat_action: "動作",
   cv_era_hint: "時代選項會根據所選的種族變化。",
   cv_next: "下一步", cv_back: "上一步", cv_generate: "生成圖片 · {n} 💎", cv_generating: "正在生成圖片……",
-  coming_soon: "即將開放", cv_make_video: "做成影片", cv_duration: "時長", cv_resolution: "畫質", cv_video_go: "生成影片 · {n} 💎",
+  im_fallback: "如果某個模型暫時無法使用,會自動改用下一個,並按實際使用的模型收費。", coming_soon: "即將開放", cv_make_video: "做成影片", cv_duration: "時長", cv_resolution: "畫質", cv_video_go: "生成影片 · {n} 💎",
   cv_video_queued: "影片生成中(通常 1–3 分鐘),完成後在「我的作品」查看。",
   cv_set_companion: "設為我的伴侶", cv_companion_name: "名字", cv_personality: "性格", cv_create_companion: "建立伴侶",
   cv_p_sweet: "甜美", cv_p_confident: "自信", cv_p_shy: "害羞", cv_p_passionate: "熱情", cv_p_intellectual: "知性",

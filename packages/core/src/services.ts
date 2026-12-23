@@ -21,6 +21,7 @@ import { mediaStoreFromEnv, type MediaStore } from "./media-store.js";
 import { mockAvatarVideo, mockTts, type AvatarVideoProvider, type TtsProvider } from "./media-providers.js";
 import { mockVideo, type VideoProvider } from "./providers.js";
 import { ALL_OPEN, type ComingSoon } from "./coming-soon.js";
+import { imageInOrder } from "./image-models.js";
 import { ProviderError, type ChatProvider, type ImageProvider } from "./providers.js";
 import type { OrderStatus, PaymentProvider } from "./payments.js";
 import { normalizeLocale, pick } from "./i18n.js";
@@ -695,6 +696,8 @@ export function createCore(deps: CoreDeps) {
   }
   const voiceOf = (c: typeof characters.$inferSelect) => c.voiceId || (/\b(male|man)\b/i.test(c.persona) && !/\bwoman\b|female/i.test(c.persona) ? "Deep_Voice_Man" : "Sweet_Girl_2");
   const mediaCfg = () => settings.get("companion_media");
+  /** 聊天照片没接 fal 时用画布的出图上游:它自带多个模型就列它们(看不到参考图);否则用后台配置的模型 */
+  const ownPhotoModels = async (key?: string) => (!media.live && deps.image.models?.length ? canvas.imageModels(key) : null);
 
   /** 语音合成;price > 0 时按积分收费,失败自动退还并返回 null(文字回复照常保留) */
   async function speak(userId: string, c: typeof characters.$inferSelect, text: string, lang: string, requestId: string, price: number) {
@@ -834,10 +837,12 @@ export function createCore(deps: CoreDeps) {
       const cfg = await mediaCfg();
       const u = await accounts.byId(userId);
       const tier = await canvas.userTier(userId);
+      const own = await ownPhotoModels();
       return {
         chatPrice: (await settings.get("prices")).chat_message,
         voice: { enabled: cfg.voice.enabled, inputCredits: cfg.voice.inputCredits, replyCredits: cfg.voice.replyCredits, maxInputSeconds: cfg.voice.maxInputSeconds, languages: cfg.voice.supportedLanguages },
-        imageModels: cfg.imageModels.filter((m) => m.enabled).map((m) => ({ key: m.key, label: m.label, credits: m.credits })),
+        imageFallback: !!own && own.length > 1, // 出错自动换下一个模型,按实际用的收费
+        imageModels: own ?? cfg.imageModels.filter((m) => m.enabled).map((m) => ({ key: m.key, label: m.label, credits: m.credits })),
         videoModels: cfg.videoModels.filter((m) => m.enabled).map((m) => ({ key: m.key, label: m.label, creditsPerSec: m.creditsPerSec, maxSeconds: m.maxSeconds })),
         durations: cfg.videoDurations,
         tier: { key: tier.key, label: tier.label, maxSeconds: tier.maxSeconds, next: tier.next },
@@ -926,30 +931,45 @@ export function createCore(deps: CoreDeps) {
       const { u, c } = await charCheck(input.userId, input.characterId);
       if (soon.chatPhoto) throw new AppError("COMING_SOON", 403);
       const cfg = await mediaCfg();
+      const own = await ownPhotoModels(input.model);
       const enabled = cfg.imageModels.filter((m) => m.enabled);
-      const model = input.model ? enabled.find((m) => m.key === input.model) : enabled[0];
-      if (!model) throw new AppError("MODEL_NOT_AVAILABLE", 400);
-      const price = model.credits;
+      const picked = input.model ? enabled.find((m) => m.key === input.model) : enabled[0];
+      const queue: { key: string; label: string; credits: number }[] = own ?? (picked ? [picked] : []);
+      if (!queue.length) throw new AppError("MODEL_NOT_AVAILABLE", 400);
       const conv = await ensureConversation(u.id, c.id);
       const again = await replied(conv.id, input.requestId);
       if (again) return { intimacyUp: null, memoryReset: false, message: again.message, file: resolveLocal(again.message.mediaUrl ?? "")!, balance: await ledger.balance(u.id), price: 0 };
       const extra = (input.prompt ?? "").trim().slice(0, 300);
-      const prompt = `${c.imagePrompt || `${c.name}, portrait photo`}${extra ? `. ${extra}` : ""}. Same person as the reference photo, consistent face. Adult (18+). Photorealistic.`;
-      const ref = await refImageOf(c);
-      const result = await runPaid({
-        userId: u.id, requestId: input.requestId, feature: `photo_${model.key}`, price,
+      const prompt = `${c.imagePrompt || `${c.name}, portrait photo`}${extra ? `. ${extra}` : ""}. ${own ? "" : "Same person as the reference photo, consistent face. "}Adult (18+). Photorealistic.`;
+      const ref = own ? null : await refImageOf(c);
+      const shoot = (m: (typeof queue)[number], id: string) => runPaid({
+        userId: u.id, requestId: id, feature: `photo_${m.key}`, price: m.credits,
         work: async () => {
           const started = Date.now();
+          const failedAs = own ? { provider: deps.image.name, model: m.key } : { provider: picked!.provider, model: picked!.endpoint };
           try {
-            const r = await media.image(model, prompt, ref);
-            await logProvider(input.requestId, `photo_${model.key}`, r, "ok", started);
+            const r = own ? await deps.image.image(prompt, m.key) : await media.image(picked!, prompt, ref);
+            await logProvider(id, `photo_${m.key}`, r, "ok", started);
             return saveMedia(r.data, r.mime);
           } catch (e) {
-            await logProvider(input.requestId, `photo_${model.key}`, { provider: model.provider, model: model.endpoint }, e instanceof ProviderError ? e.kind : "error", started, (e as Error).message);
+            await logProvider(id, `photo_${m.key}`, failedAs, e instanceof ProviderError ? e.kind : "error", started, (e as Error).message);
             throw e;
           }
         },
       });
+      let model = queue[0]!;
+      let result: Awaited<ReturnType<typeof shoot>> | undefined;
+      let failure: unknown;
+      for (const [i, m] of queue.entries()) {
+        try { result = await shoot(m, i ? `${input.requestId}:m${i + 1}` : input.requestId); model = m; break; } catch (e) {
+          // 换到更贵的模型时余额不够:按上一个模型出错处理
+          if (failure && e instanceof AppError && e.code === "INSUFFICIENT_CREDITS") break;
+          failure = e;
+          if (!(e instanceof AppError && e.code === "UPSTREAM_ERROR")) break; // 被拦截、超时、余额不足都不换
+        }
+      }
+      if (!result) throw failure;
+      const price = model.credits;
       const [m] = await db.insert(messages).values({
         conversationId: conv.id, role: "assistant", kind: "image", content: extra, mediaUrl: result.url, channel: input.channel, creditsCost: price, meta: { requestId: input.requestId, model: model.key, modelLabel: model.label },
       }).returning();
@@ -1010,7 +1030,7 @@ export function createCore(deps: CoreDeps) {
       for (const h of rows) {
         try {
           await ledger.refund(h.requestId, "interrupted"); n++;
-          if (h.feature.startsWith("canvas_")) await db.update(canvasCreations).set({ status: "failed", error: "error", finishedAt: new Date() }).where(and(eq(canvasCreations.requestId, h.requestId), inArray(canvasCreations.status, ["queued", "running"])));
+          if (h.feature.startsWith("canvas_")) await db.update(canvasCreations).set({ status: "failed", error: "error", finishedAt: new Date() }).where(and(inArray(canvasCreations.requestId, [h.requestId, h.requestId.replace(/:m\d$/, "")]), inArray(canvasCreations.status, ["queued", "running"])));
         } catch (e) { console.error("[ledger] refund interrupted", h.requestId, e); }
       }
       return n;
@@ -1423,10 +1443,10 @@ export function createCore(deps: CoreDeps) {
       if (Number(n) >= PORTRAIT_DAILY_LIMIT) throw new AppError("PORTRAIT_DAILY_LIMIT", 429);
       const requestId = `portrait:${crypto.randomUUID()}`, started = Date.now();
       let r;
-      try { r = await portraits.image(prompt); }
+      const kindOf = (e: unknown) => (e instanceof ProviderError ? e.kind : "error");
+      try { r = await imageInOrder(portraits, prompt, (model, e) => logProvider(requestId, "character_portrait", { provider: portraits.name, model }, kindOf(e), started, (e as Error).message)); }
       catch (e) {
-        const kind = e instanceof ProviderError ? e.kind : "error";
-        await logProvider(requestId, "character_portrait", { provider: portraits.name, model: portraits.model ?? "-" }, kind, started, (e as Error).message);
+        const kind = kindOf(e);
         throw new AppError(kind === "blocked" ? "CONTENT_BLOCKED" : kind === "timeout" ? "UPSTREAM_TIMEOUT" : "UPSTREAM_ERROR", 502);
       }
       await logProvider(requestId, "character_portrait", r, "ok", started);

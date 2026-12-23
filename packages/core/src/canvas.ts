@@ -10,6 +10,7 @@ import type { Settings } from "./settings.js";
 import { ProviderError, type ImageProvider, type VideoProvider } from "./providers.js";
 import { pick } from "./i18n.js";
 import { ALL_OPEN, type ComingSoon } from "./coming-soon.js";
+import { canTryNext, imageCredits, modelsFrom } from "./image-models.js";
 
 /**
  * 角色画布:用户用选择题生成角色图片(单人 / 双人 / 三人 / 多人 4–10 人),再把图片做成短视频,
@@ -72,6 +73,13 @@ export function createCanvas(db: DB, ledger: Ledger, settings: Settings, deps: {
     return { key: tier.key, label: tier.label, rank: idx, maxSeconds: tier.maxSeconds, paidCents: paid, cardUntil, next: next ? { key: next.key, label: next.label, minPaidCents: next.minPaidCents, maxSeconds: next.maxSeconds } : null };
   }
 
+  /** 出图上游自带的模型和每张的积分;没有就是空的,按后台的画布价格收 */
+  async function imageModels(key?: string) {
+    const list = modelsFrom(deps.image.models ?? [], key);
+    const { perUsd } = await settings.get("credits");
+    return list.map((m) => ({ key: m.key, label: m.label, credits: imageCredits(m.usd, perUsd) }));
+  }
+
   /** 计算价格(积分) */
   async function quote(kind: "image" | "video", persons: number, seconds = 0, resolution: "768p" | "2k" = "768p") {
     const c = await cfg();
@@ -79,6 +87,8 @@ export function createCanvas(db: DB, ledger: Ledger, settings: Settings, deps: {
     const p = c.prices;
     const mult = size === "trio" ? p.trioMultiplier : size === "group" ? p.groupMultiplier : 1;
     if (kind === "image") {
+      const [first] = await imageModels();
+      if (first) return first.credits; // 上游按张收费,和人数无关
       const base = size === "single" ? p.singleImage : p.duoImage;
       return Math.ceil(base * mult);
     }
@@ -134,7 +144,7 @@ export function createCanvas(db: DB, ledger: Ledger, settings: Settings, deps: {
   };
 
   const api = {
-    userTier, quote,
+    userTier, quote, imageModels,
 
     /** 给前台的选项(按语言,带锁定状态) */
     async options(userId: string | null, locale: string) {
@@ -154,12 +164,15 @@ export function createCanvas(db: DB, ledger: Ledger, settings: Settings, deps: {
       };
       return {
         enabled: c.enabled, comingSoon: { image: soon.canvasImage, video: soon.canvasVideo }, options: grouped, tier, tiers: c.tiers.map((t) => ({ key: t.key, label: t.label, minPaidCents: t.minPaidCents, maxSeconds: t.maxSeconds })),
-        durations: c.durations, resolution2kMinTier: c.resolution2kMinTier, maxGroupSize: c.maxGroupSize, prices,
+        durations: c.durations, resolution2kMinTier: c.resolution2kMinTier, maxGroupSize: c.maxGroupSize, prices, imageModels: await imageModels(),
       };
     },
 
-    /** 生成图片(同步):预扣 → 上游 → 确认 / 失败退还 */
-    async createImage(userId: string, spec: CanvasSpec, requestId: string) {
+    /**
+     * 生成图片(同步):预扣 → 上游 → 确认 / 失败退还。
+     * 上游有多个模型时从选中的(默认第一个)开始,出错就退还并换下一个,只收实际用的那个。
+     */
+    async createImage(userId: string, spec: CanvasSpec, requestId: string, model?: string) {
       const c = await cfg();
       if (!c.enabled) throw new CanvasError("CANVAS_DISABLED", 503);
       const [dup] = await db.select().from(canvasCreations).where(eq(canvasCreations.requestId, requestId));
@@ -168,27 +181,36 @@ export function createCanvas(db: DB, ledger: Ledger, settings: Settings, deps: {
       const tier = await userTier(userId);
       const { prompt } = await buildPrompt(spec, tier.rank);
       const n = spec.persons.length;
-      const price = await quote("image", n);
-      await holdOrThrow(userId, price, requestId, `canvas_image_${sizeOf(n)}`);
+      const queue: { key?: string; credits: number }[] = deps.image.models?.length ? await imageModels(model) : [{ credits: await quote("image", n) }];
+      if (!queue.length) throw new CanvasError("MODEL_NOT_AVAILABLE");
+      const feature = `canvas_image_${sizeOf(n)}`;
+      await holdOrThrow(userId, queue[0]!.credits, requestId, feature);
       const [row] = await db.insert(canvasCreations).values({
-        userId, kind: "image", size: sizeOf(n), persons: n, spec, prompt, status: "running", creditsCost: price, requestId, startedAt: new Date(),
+        userId, kind: "image", size: sizeOf(n), persons: n, spec, prompt, status: "running", creditsCost: queue[0]!.credits, requestId, startedAt: new Date(),
       }).returning();
-      const started = Date.now();
-      try {
-        const r = await deps.image.image(prompt);
-        await logCall(requestId, "canvas_image", r.provider, r.model, "ok", started, r.costUsdMicros);
-        const media = await deps.saveMedia(r.data, r.mime);
-        await ledger.confirm(requestId);
-        await deps.onConsumed?.(userId).catch(() => {});
-        const [done] = await db.update(canvasCreations).set({ status: "done", mediaUrl: media.url, finishedAt: new Date() }).where(eq(canvasCreations.id, row!.id)).returning();
-        return done!;
-      } catch (e) {
-        const kind = e instanceof ProviderError ? e.kind : "error";
-        await logCall(requestId, "canvas_image", deps.image.name, "-", kind, started, 0, (e as Error).message);
-        await ledger.refund(requestId, kind);
-        await db.update(canvasCreations).set({ status: "failed", error: kind, finishedAt: new Date() }).where(eq(canvasCreations.id, row!.id));
-        throw new CanvasError(kind === "blocked" ? "CONTENT_BLOCKED" : kind === "timeout" ? "UPSTREAM_TIMEOUT" : "UPSTREAM_ERROR", 502, { refunded: true });
+      for (const [i, m] of queue.entries()) {
+        const id = i ? `${requestId}:m${i + 1}` : requestId; // 每个模型各自一笔预扣
+        const started = Date.now();
+        try {
+          const r = await deps.image.image(prompt, m.key);
+          await logCall(id, "canvas_image", r.provider, r.model, "ok", started, r.costUsdMicros);
+          const media = await deps.saveMedia(r.data, r.mime);
+          await ledger.confirm(id);
+          await deps.onConsumed?.(userId).catch(() => {});
+          const [done] = await db.update(canvasCreations).set({ status: "done", creditsCost: m.credits, mediaUrl: media.url, finishedAt: new Date() }).where(eq(canvasCreations.id, row!.id)).returning();
+          return done!;
+        } catch (e) {
+          const kind = e instanceof ProviderError ? e.kind : "error";
+          await logCall(id, "canvas_image", deps.image.name, m.key ?? "-", kind, started, 0, (e as Error).message);
+          await ledger.refund(id, kind);
+          const next = canTryNext(e) ? queue[i + 1] : undefined;
+          // 余额不够付下一个更贵的模型:到此为止,按出错处理
+          if (next && await holdOrThrow(userId, next.credits, `${requestId}:m${i + 2}`, feature).then(() => true, (err) => { if (err instanceof CanvasError && err.code === "INSUFFICIENT_CREDITS") return false; throw err; })) continue;
+          await db.update(canvasCreations).set({ status: "failed", error: kind, finishedAt: new Date() }).where(eq(canvasCreations.id, row!.id));
+          throw new CanvasError(kind === "blocked" ? "CONTENT_BLOCKED" : kind === "timeout" ? "UPSTREAM_TIMEOUT" : "UPSTREAM_ERROR", 502, { refunded: true });
+        }
       }
+      throw new CanvasError("UPSTREAM_ERROR", 502, { refunded: true });
     },
 
     /** 用一张已生成的图片做视频(异步):预扣后排队,后台任务完成时确认,失败自动退还 */

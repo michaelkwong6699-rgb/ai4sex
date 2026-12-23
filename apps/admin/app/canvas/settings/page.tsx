@@ -6,7 +6,8 @@ import { PageTitle } from "@/components/Layout";
 export default function CanvasSettings() {
   const [s, setS] = useState<any>(null);
   const [msg, setMsg] = useState("");
-  useEffect(() => { api("/settings").then((r) => setS(r.settings.canvas)); }, []);
+  const [own, setOwn] = useState<{ key: string; label: string; credits: number }[]>([]); // 出图上游自带的模型(有就按它们收费)
+  useEffect(() => { api("/settings").then((r) => setS(r.settings.canvas)); api("/companion-media/status").then((r) => setOwn(r.imageModels ?? [])).catch(() => {}); }, []);
   if (!s) return null;
   const P = s.prices;
   const setP = (k: string, v: any) => setS({ ...s, prices: { ...P, [k]: v } });
@@ -32,6 +33,7 @@ export default function CanvasSettings() {
       </div>
       <div className="panel p-4">
         <h2 className="mb-2 font-semibold">价格(积分;20 积分 = $1)</h2>
+        {own.length > 0 && <p className="mb-2 rounded bg-amber-50 p-2 text-xs text-amber-900" data-testid="own-models">现在的图片价格按模型收:{own.map((m) => `${m.label} ${m.credits} 积分`).join(" → ")}(上游成本 × 3,按这个顺序,出错自动换下一个)。下面的「图片 / 张」和图片倍数暂不生效,视频价格照常。</p>}
         <table className="w-full"><thead><tr><th className="th"></th><th className="th">单人</th><th className="th">双人</th><th className="th">三人(自动)</th><th className="th">多人(自动)</th></tr></thead>
           <tbody>
             <tr><td className="td">图片 / 张</td>

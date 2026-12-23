@@ -15,6 +15,7 @@ export { seed } from "./seed.js";
 
 export * from "./media-router.js";
 export * from "./coming-soon.js";
+export * from "./image-models.js";
 export * from "./auth-providers.js";
 export * from "./media-store.js";
 export * from "./portrait.js";

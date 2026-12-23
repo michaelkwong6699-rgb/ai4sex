@@ -176,6 +176,7 @@ const more: Record<string, string> = {
   "cv_back": "뒤로",
   "cv_generate": "이미지 생성 · {n} 💎",
   "cv_generating": "이미지를 만드는 중…",
+  "im_fallback": "모델을 사용할 수 없으면 자동으로 다음 모델로 바뀌고, 실제로 사용한 모델의 가격이 적용돼요.",
   "coming_soon": "곧 공개돼요",
   "cv_make_video": "영상으로 만들기",
   "cv_duration": "길이",

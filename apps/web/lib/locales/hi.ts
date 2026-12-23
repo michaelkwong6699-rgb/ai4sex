@@ -176,6 +176,7 @@ const more: Record<string, string> = {
   "cv_back": "पीछे",
   "cv_generate": "इमेज बनाएँ · {n} 💎",
   "cv_generating": "आपकी इमेज बन रही है…",
+  "im_fallback": "अगर कोई मॉडल उपलब्ध नहीं है, तो अपने आप अगला मॉडल इस्तेमाल होगा और असल में इस्तेमाल हुए मॉडल की कीमत लगेगी।",
   "coming_soon": "जल्द आ रहा है",
   "cv_make_video": "वीडियो बनाएँ",
   "cv_duration": "लंबाई",

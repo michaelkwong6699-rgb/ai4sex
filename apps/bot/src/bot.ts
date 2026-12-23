@@ -201,12 +201,12 @@ export function createBot(core: Core, opts: BotOptions) {
     if (!u) return;
     const c = await currentCharacter(u.id);
     if (!c) return sendCharacters(ctx, u.locale, u.id);
-    const { imageModels: models, comingSoon } = await core.chat.options(u.id);
+    const { imageModels: models, imageFallback, comingSoon } = await core.chat.options(u.id);
     if (comingSoon.photo) return ctx.reply(t(u.locale, "coming_soon"), { reply_markup: mainKeyboard(u.locale) });
     if (!modelKey && models.length > 1) {
       const kb = new InlineKeyboard();
       models.forEach((m, i) => { if (i > 0) kb.row(); kb.text(`${m.label} · ${m.credits} 💎`, `ph:${m.key}`); });
-      await ctx.reply(t(u.locale, "pick_photo_model"), { reply_markup: kb });
+      await ctx.reply(t(u.locale, "pick_photo_model") + (imageFallback ? `\n${t(u.locale, "photo_fallback")}` : ""), { reply_markup: kb });
       return;
     }
     await ctx.replyWithChatAction("upload_photo");

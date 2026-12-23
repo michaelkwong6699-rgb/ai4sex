@@ -11,6 +11,7 @@ type Tier = { key: string; label: string; rank: number; maxSeconds: number; paid
 interface Options {
   enabled: boolean; comingSoon?: { image: boolean; video: boolean }; options: Record<string, Opt[]>; tier: Tier | null; tiers: { key: string; label: string; minPaidCents: number; maxSeconds: number }[];
   durations: number[]; resolution2kMinTier: string; maxGroupSize: number;
+  imageModels?: { key: string; label: string; credits: number }[];
   prices: { image: Record<string, number>; videoPerSec: Record<string, Record<string, number>>; companion: number };
 }
 interface Creation { id: string; kind: "image" | "video"; size: string; persons: number; status: string; mediaUrl: string | null; creditsCost: number; seconds: number | null; resolution: string | null; parentId: string | null; createdAt: string }
@@ -35,6 +36,7 @@ export default function CanvasPage() {
   const [era, setEra] = useState("modern");
   const [scene, setScene] = useState("");
   const [action, setAction] = useState("");
+  const [model, setModel] = useState(""); // 出图模型;空 = 默认(第一个)
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [result, setResult] = useState<Creation | null>(null);
@@ -78,7 +80,9 @@ export default function CanvasPage() {
   );
 
   const size = sizeOf(count);
-  const imagePrice = o.prices.image[size]!;
+  const models = o.imageModels ?? [];
+  const picked = models.find((m) => m.key === model) ?? models[0];
+  const imagePrice = picked?.credits ?? o.prices.image[size]!;
   const videoPrice = Math.ceil((o.prices.videoPerSec[video.resolution]?.[result ? sizeOf(result.persons) : size] ?? 0) * video.seconds);
   const tier = o.tier!;
   const tierRank = (k: string) => o.tiers.findIndex((x) => x.key === k);
@@ -98,7 +102,7 @@ export default function CanvasPage() {
   async function generate() {
     setBusy(true); setErr(""); setNotice("");
     try {
-      const r = await api<{ creation: Creation; balance: any }>("/api/canvas/image", { body: { spec: { persons, era, scene, action }, requestId: rid() } });
+      const r = await api<{ creation: Creation; balance: any }>("/api/canvas/image", { body: { spec: { persons, era, scene, action }, requestId: rid(), model: picked?.key } });
       setResult(r.creation); setBalance(r.balance); loadWorks();
       setVideo({ seconds: o!.durations[0] ?? 5, resolution: "768p" });
     } catch (e) { setErr(errText(e)); } finally { setBusy(false); }
@@ -213,6 +217,19 @@ export default function CanvasPage() {
           {step < 3 && <button className="btn-ghost" onClick={() => setStep(step + 1)} data-testid="cv-next">{t("cv_next")}</button>}
         </div>
       </div>
+
+      {models.length > 1 && !o.comingSoon?.image && (
+        <div className="card space-y-2 p-5" data-testid="cv-models">
+          <div className="text-sm font-medium text-white/80">{t("vd_model")}</div>
+          <div className="flex flex-wrap gap-2" role="radiogroup" aria-label={t("vd_model")}>
+            {models.map((m) => (
+              <button key={m.key} type="button" role="radio" aria-checked={picked?.key === m.key} onClick={() => setModel(m.key)} data-testid={`cv-model-${m.key}`}
+                className={`rounded-full border px-3 py-1.5 text-sm transition ${picked?.key === m.key ? "border-rose-400 bg-rose-500/25 text-white" : "border-white/15 text-white/80 hover:bg-white/5"}`}>{m.label} · {t("per_photo", { n: m.credits })}</button>
+            ))}
+          </div>
+          <p className="text-xs text-white/60">{t("im_fallback")}</p>
+        </div>
+      )}
 
       {err && <div className="flex items-center justify-between rounded-xl bg-rose-500/15 px-4 py-2 text-sm text-rose-200" data-testid="cv-error"><span>{err}</span>{err === t("no_credits") && <Link href="/wallet" className="btn-primary !py-1 text-sm">{t("topup_now")}</Link>}</div>}
       {notice && <div className="rounded-xl bg-emerald-500/15 px-4 py-2 text-sm text-emerald-200" data-testid="cv-notice">{notice}</div>}

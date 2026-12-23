@@ -65,12 +65,13 @@ export default function CreditRules() {
   const [pk, setPk] = useState<any[]>([]);
   const [gifts, setGifts] = useState<any[]>([]);
   const [msg, setMsg] = useState("");
+  const [own, setOwn] = useState<{ key: string; label: string; credits: number }[]>([]); // 出图上游自带的模型(有就按它们收费)
   const load = () => {
     api("/settings").then((r) => { setS(r.settings); setOrig(r.settings); });
     api("/packages").then((r) => setPk(r.packages));
     api("/attune/libraries").then((r) => setGifts(r.gifts));
   };
-  useEffect(() => { load(); }, []);
+  useEffect(() => { load(); api("/companion-media/status").then((r) => setOwn(r.imageModels ?? [])).catch(() => {}); }, []);
   if (!s) return null;
   const perUsd = s.credits.perUsd;
   const cents = (credits: number) => usd(Math.round((credits * 100) / perUsd));
@@ -125,6 +126,7 @@ export default function CreditRules() {
       </div>
       <div className="panel overflow-x-auto">
         <h2 className="flex items-center justify-between px-4 pt-3 font-semibold">聊天照片与视频(按模型定价) <Link className="btn-line" href="/companion-media">去修改</Link></h2>
+        {own.length > 0 && <p className="mx-4 my-2 rounded bg-amber-50 p-2 text-xs text-amber-900">现在画布图片按模型收:{own.map((m) => `${m.label} ${m.credits} 积分`).join(" → ")}(上游成本 × 3)。上面的画布图片价和倍数暂不生效;没接 fal 时,聊天照片也按这个收。</p>}
         <table className="w-full"><thead><tr>{["类型", "模型", "价格", "约合", "状态"].map((h) => <th key={h} className="th">{h}</th>)}</tr></thead>
           <tbody>
             {s.companion_media.imageModels.map((m: any) => (<tr key={`i${m.key}`} className="border-t border-gray-50"><td className="td">📸 照片</td><td className="td">{m.label}</td><td className="td">{m.credits} 积分 / 张</td><td className="td">{cents(m.credits)}</td><td className="td">{m.enabled ? "开启" : "关闭"}</td></tr>))}

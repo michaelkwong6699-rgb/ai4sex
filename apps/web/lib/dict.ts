@@ -51,7 +51,7 @@ const en = {
   cv_cat_face: "Face", cv_cat_body: "Body", cv_cat_outfit: "Outfit", cv_cat_era: "Era", cv_cat_scene: "Scene", cv_cat_action: "Action",
   cv_era_hint: "Era choices follow the ethnicities you picked.",
   cv_next: "Next", cv_back: "Back", cv_generate: "Generate image · {n} 💎", cv_generating: "Creating your image…",
-  coming_soon: "Coming soon", cv_make_video: "Make it a video", cv_duration: "Length", cv_resolution: "Quality", cv_video_go: "Create video · {n} 💎",
+  im_fallback: "If a model is unavailable, we switch to the next one automatically and charge the price of the model actually used.", coming_soon: "Coming soon", cv_make_video: "Make it a video", cv_duration: "Length", cv_resolution: "Quality", cv_video_go: "Create video · {n} 💎",
   cv_video_queued: "Your video is being made (usually 1–3 minutes). It will appear in My creations.",
   cv_set_companion: "Make her/him my companion", cv_companion_name: "Name", cv_personality: "Personality", cv_create_companion: "Create companion",
   cv_p_sweet: "Sweet", cv_p_confident: "Confident", cv_p_shy: "Shy", cv_p_passionate: "Passionate", cv_p_intellectual: "Witty",
