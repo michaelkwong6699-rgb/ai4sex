@@ -33,7 +33,7 @@ export interface ApiConfig {
   captcha?: Captcha;
   /** Google 登录(OAuth 客户端);没配置时开发环境用模拟 Google 页面 */
   google?: { clientId: string; clientSecret: string };
-  /** 演示模式(给顾客看的 demo):正式环境的安全设置照旧,但允许模拟支付、模拟人机验证,注册 / 重设密码的验证码直接显示在页面上 */
+  /** 演示模式(给顾客看的 demo):正式环境的安全设置照旧,但允许模拟支付、模拟人机验证,登录后验证邮箱的验证码直接显示在页面上(重设密码不显示,要先接真邮件) */
   demo?: boolean;
   /** 部署在 Vercel:真实 IP 和国家取 Vercel 提供的请求头(x-real-ip、x-vercel-ip-country),不信任 cf-* 头 */
   behindVercel?: boolean;
@@ -238,8 +238,9 @@ export async function buildApp(core: Core, cfg: ApiConfig) {
   app.post("/api/auth/reset/start", { config: { rateLimit: { max: 5, timeWindow: "1 minute" } } }, async (req) => {
     const body = z.object({ email: z.string().max(200), locale: z.string().optional(), captchaToken: z.string().max(4096).optional() }).parse(req.body);
     await needCaptcha(req, body.captchaToken, "reset");
-    const r = await core.passwordReset.start({ email: body.email, locale: body.locale, ip: req.ip });
-    return { ...r, demoCode: demoCodeFor(body.email) };
+    // 线上没接真邮件时不能重设:这里还没登录,把验证码交给网页就等于知道邮箱就能改别人的密码
+    if (cfg.production && core.mailer.outbox) throw new AppError("MAIL_FAILED", 502);
+    return core.passwordReset.start({ email: body.email, locale: body.locale, ip: req.ip });
   });
   // 忘记密码 第二步:验证码 + 新密码两次 → 改密码、其他设备全部退出、本设备自动登录
   app.post("/api/auth/reset/verify", { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } }, async (req, reply) => {

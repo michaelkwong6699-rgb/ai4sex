@@ -623,3 +623,30 @@ describe("限流", () => {
     expect(codes.slice(10)).toEqual([429, 429, 429, 429]);
   });
 });
+
+/** 演示站没接真邮件:重设密码的验证码绝不能交给网页,否则知道邮箱就能改掉别人的密码 */
+describe("忘记密码:线上没接真邮件", () => {
+  let demo: Awaited<ReturnType<typeof buildApp>>;
+  beforeAll(async () => {
+    demo = await buildApp(core, { sessionSecret: "test-secret-test-secret-test-secret", paymentMode: "mock", mediaDir: path.join(os.tmpdir(), "ai4sex-auth-test"), staticDir: path.resolve("static"), adminRequire2fa: false,
+      webUrl: "https://web.test/", production: true, demo: true });
+  });
+  afterAll(async () => { await demo.close(); });
+  const start = (email: string) =>
+    demo.inject({ method: "POST", url: "/api/auth/reset/start", payload: { email, captchaToken: "dev-pass" }, headers: { "cf-connecting-ip": nextIp() } });
+
+  it("不生成也不返回验证码,只提示邮件发不出去", async () => {
+    await member("victim@t.io");
+    const mails = mailer.outbox!.length;
+    const r = await start("victim@t.io");
+    expect(r.statusCode).toBe(502);
+    expect(r.json().error).toBe("MAIL_FAILED");
+    expect(r.body).not.toMatch(/\d{6}/);
+    expect(mailer.outbox!.length).toBe(mails);
+  });
+
+  it("没注册的邮箱得到一样的回复,看不出谁注册过", async () => {
+    const [a, b] = [await start("victim@t.io"), await start("nobody@t.io")];
+    expect([b.statusCode, b.body]).toEqual([a.statusCode, a.body]);
+  });
+});
