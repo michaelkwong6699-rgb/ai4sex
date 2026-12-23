@@ -5,7 +5,7 @@ import { eq } from "drizzle-orm";
 import { connectDb, createCore, mockChat, mockImage, mockMailer, mockPayments, schema, seed } from "@ai4sex/core";
 import { buildApp } from "../src/app.js";
 
-// 登录注册:邮箱验证码、确认密码、人机验证、Google 登录、推广链接 / 邀请码上下级
+// 登录注册:邮箱注册先进站、充值提现前验证邮箱、人机验证、Google 登录、推广链接 / 邀请码上下级
 let close: () => Promise<void>;
 let app: Awaited<ReturnType<typeof buildApp>>;
 let prodApp: Awaited<ReturnType<typeof buildApp>>;
@@ -42,10 +42,22 @@ async function gate(extra: Record<string, string> = {}) {
 let ipN = 10;
 const nextIp = () => `10.0.${Math.floor(++ipN / 250)}.${ipN % 250}`; // 每次换一个 IP,避免撞上每分钟限流
 let nickN = 0;
-const start = (jar: Record<string, string>, body: Record<string, unknown>, ip = nextIp()) => // 注册必须带昵称,没指定就给一个不重复的
-  app.inject({ method: "POST", url: "/api/auth/register/start", payload: { nickname: `Guest ${++nickN}`, password: "Secret123", passwordConfirm: "Secret123", captchaToken: "dev-pass", ...body }, cookies: jar, headers: { "cf-connecting-ip": ip } });
-const verifyCode = (jar: Record<string, string>, email: string, code: string, ip = nextIp()) =>
-  app.inject({ method: "POST", url: "/api/auth/register/verify", payload: { email, code }, cookies: jar, headers: { "cf-connecting-ip": ip } });
+const signUp = (jar: Record<string, string>, body: Record<string, unknown>, ip = nextIp()) => // 注册必须带昵称,没指定就给一个不重复的
+  app.inject({ method: "POST", url: "/api/auth/signup", payload: { nickname: `Guest ${++nickN}`, password: "Secret123", passwordConfirm: "Secret123", captchaToken: "dev-pass", ...body }, cookies: jar, headers: { "cf-connecting-ip": ip } });
+/** 注册一个还没验证邮箱的账号,返回带登录状态的 cookie */
+const member = async (email: string, body: Record<string, unknown> = {}) => {
+  const jar = await gate();
+  const r = await signUp(jar, { email, ...body });
+  expect(r.statusCode).toBe(200);
+  return { ...jar, ...cookiesOf(r) };
+};
+const post = (jar: Record<string, string>, url: string, payload: Record<string, unknown> = {}) =>
+  app.inject({ method: "POST", url, payload, cookies: jar, headers: { "cf-connecting-ip": nextIp() } });
+const sendCode = (jar: Record<string, string>, email?: string) => post(jar, "/api/me/email/start", email ? { email } : {});
+const verifyCode = (jar: Record<string, string>, code: string) => post(jar, "/api/me/email/verify", { code });
+const me = async (jar: Record<string, string>) => (await app.inject({ method: "GET", url: "/api/me", cookies: jar })).json().user;
+const ageCodes = (email: string) => // 把发过的验证码时间往前拨 2 分钟,跳过 60 秒重发间隔
+  core.db.update(schema.emailCodes).set({ createdAt: new Date(Date.now() - 120_000) }).where(eq(schema.emailCodes.email, email));
 
 describe("邮箱注册", () => {
   let aliceCode = "";
@@ -55,96 +67,69 @@ describe("邮箱注册", () => {
     expect(r.json().auth).toMatchObject({ google: true, email: true, captcha: { provider: "mock", siteKey: null, onRegister: true, onLogin: true } });
   });
 
-  it("人机验证、密码强度、两次密码不一致、未确认 18+ 都会被拦下", async () => {
-    let jar = await gate();
-    expect((await start(jar, { email: "a@t.io", captchaToken: undefined })).json().error).toBe("CAPTCHA_FAILED");
-    expect((await start(jar, { email: "a@t.io", captchaToken: "wrong" })).json().error).toBe("CAPTCHA_FAILED");
-    expect((await start(jar, { email: "a@t.io", password: "short1", passwordConfirm: "short1" })).json().error).toBe("PASSWORD_WEAK");
-    expect((await start(jar, { email: "a@t.io", password: "onlyletters", passwordConfirm: "onlyletters" })).json().error).toBe("PASSWORD_WEAK");
-    expect((await start(jar, { email: "a@t.io", passwordConfirm: "Secret124" })).json().error).toBe("PASSWORD_MISMATCH");
-    expect((await start(jar, { email: "not-an-email" })).json().error).toBe("INVALID_EMAIL");
-    expect((await start({}, { email: "a@t.io" })).json().error).toBe("AGE_GATE_REQUIRED");
+  it("人机验证、密码强度、两次密码不一致、未确认 18+ 都会被拦下,不建号", async () => {
+    const jar = await gate();
+    expect((await signUp(jar, { email: "a@t.io", captchaToken: undefined })).json().error).toBe("CAPTCHA_FAILED");
+    expect((await signUp(jar, { email: "a@t.io", captchaToken: "wrong" })).json().error).toBe("CAPTCHA_FAILED");
+    expect((await signUp(jar, { email: "a@t.io", password: "short1", passwordConfirm: "short1" })).json().error).toBe("PASSWORD_WEAK");
+    expect((await signUp(jar, { email: "a@t.io", password: "onlyletters", passwordConfirm: "onlyletters" })).json().error).toBe("PASSWORD_WEAK");
+    expect((await signUp(jar, { email: "a@t.io", passwordConfirm: "Secret124" })).json().error).toBe("PASSWORD_MISMATCH");
+    expect((await signUp(jar, { email: "not-an-email" })).json().error).toBe("INVALID_EMAIL");
+    expect((await signUp({}, { email: "a@t.io" })).json().error).toBe("AGE_GATE_REQUIRED");
+    expect(await core.db.select().from(schema.users).where(eq(schema.users.email, "a@t.io"))).toHaveLength(0);
   });
 
-  it("发验证码 → 填错 → 填对后建号、自动登录,邀请码 8 位大写字母 + 数字", async () => {
+  it("填完资料直接进站:自动登录、不发邮件、赠送积分先不给,邀请码 8 位大写字母 + 数字", async () => {
     const jar = await gate();
-    let r = await start(jar, { email: "Alice@T.io", nickname: "Alice", locale: "zh-CN" });
+    const mails = mailer.outbox!.length;
+    const r = await signUp(jar, { email: "Alice@T.io", nickname: "Alice", locale: "zh-CN" });
     expect(r.statusCode).toBe(200);
-    expect(r.json()).toMatchObject({ email: "alice@t.io", expiresInSeconds: 600, resendInSeconds: 60, refCode: null });
-    const mail = mailer.outbox!.at(-1)!;
-    expect(mail.to).toBe("alice@t.io");
-    expect(mail.subject).toContain("验证码");
-    // 60 秒内不能重发
-    r = await start(jar, { email: "alice@t.io" });
-    expect(r.statusCode).toBe(429);
-    expect(r.json()).toMatchObject({ error: "CODE_TOO_SOON" });
-    // 还没验证前,账号不存在
-    expect((await app.inject({ method: "POST", url: "/api/auth/login", payload: { email: "alice@t.io", password: "Secret123", captchaToken: "dev-pass" } })).json().error).toBe("INVALID_LOGIN");
-    const code = lastCode("alice@t.io");
-    expect(code).toMatch(/^\d{6}$/);
-    r = await verifyCode(jar, "alice@t.io", code === "000000" ? "111111" : "000000");
-    expect(r.json()).toMatchObject({ error: "CODE_INVALID", remaining: 4 });
-    r = await verifyCode(jar, "alice@t.io", code);
-    expect(r.statusCode).toBe(200);
-    expect(r.json().user).toMatchObject({ email: "alice@t.io", nickname: "Alice", locale: "zh-CN" });
-    expect(r.json().user.balance.total).toBe(30); // 注册赠送
-    expect(cookiesOf(r).sid).toBeTruthy();
-    // 同一个验证码不能再用
-    expect((await verifyCode(jar, "alice@t.io", code)).json().error).toBe("CODE_INVALID");
+    expect(r.json().user).toMatchObject({ email: "alice@t.io", nickname: "Alice", locale: "zh-CN", needsEmailVerify: true, balance: { total: 0 } });
+    expect(mailer.outbox!.length).toBe(mails);
+    expect(await me(cookiesOf(r))).toMatchObject({ email: "alice@t.io", needsEmailVerify: true });
     const { user, profile } = await profileOf("alice@t.io");
-    expect(user.emailVerifiedAt).toBeTruthy();
+    expect(user.emailVerifiedAt).toBeNull();
     expect(profile.code).toMatch(/^(?=.*[A-Z])(?=.*\d)[A-Z0-9]{8}$/);
     expect(profile.referrerId).toBeNull();
     aliceCode = profile.code;
+    // 没验证也能退出再登录
+    expect((await app.inject({ method: "POST", url: "/api/auth/login", payload: { email: "alice@t.io", password: "Secret123", captchaToken: "dev-pass" } })).statusCode).toBe(200);
     // 已注册的邮箱不能再注册
-    expect((await start(jar, { email: "alice@t.io" })).json().error).toBe("EMAIL_TAKEN");
+    expect((await signUp(jar, { email: "alice@t.io" })).json().error).toBe("EMAIL_TAKEN");
   });
 
-  it("验证码输错 5 次锁定,要重新获取", async () => {
+  it("同一个邮箱同时注册两次:只建一个账号", async () => {
     const jar = await gate();
-    await start(jar, { email: "lock@t.io" });
-    const code = lastCode("lock@t.io");
-    const wrong = code === "123456" ? "654321" : "123456";
-    for (let i = 0; i < 4; i++) expect((await verifyCode(jar, "lock@t.io", wrong)).json().error).toBe("CODE_INVALID");
-    expect((await verifyCode(jar, "lock@t.io", wrong)).json().error).toBe("CODE_LOCKED");
-    expect((await verifyCode(jar, "lock@t.io", code)).json().error).toBe("CODE_LOCKED");
-  });
-
-  it("验证码过期后不能用", async () => {
-    const jar = await gate();
-    await start(jar, { email: "late@t.io" });
-    await core.db.update(schema.emailCodes).set({ expiresAt: new Date(Date.now() - 1000) }).where(eq(schema.emailCodes.email, "late@t.io"));
-    expect((await verifyCode(jar, "late@t.io", lastCode("late@t.io"))).json().error).toBe("CODE_EXPIRED");
+    const rs = await Promise.all([signUp(jar, { email: "same@t.io" }), signUp(jar, { email: "same@t.io" })]);
+    expect(rs.map((r) => r.statusCode).sort()).toEqual([200, 409]);
+    expect(rs.find((r) => r.statusCode === 409)!.json().error).toBe("EMAIL_TAKEN");
   });
 
   it("打开推广链接 → 自动成为下级", async () => {
     let jar = await gate();
     let r = await app.inject({ method: "POST", url: "/api/ref", payload: { code: aliceCode.toLowerCase() }, cookies: jar });
     jar = { ...jar, ...cookiesOf(r) };
-    r = await start(jar, { email: "bob@t.io" }, "2.2.2.2");
-    expect(r.json().refCode).toBe(aliceCode);
-    r = await verifyCode(jar, "bob@t.io", lastCode("bob@t.io"), "2.2.2.2");
+    r = await signUp(jar, { email: "bob@t.io" }, "2.2.2.2");
     expect(r.statusCode).toBe(200);
+    expect(r.cookies.find((c) => c.name === "ref")?.value).toBe(""); // 用过就清掉
     const alice = await profileOf("alice@t.io");
     expect((await profileOf("bob@t.io")).profile.referrerId).toBe(alice.user.id);
   });
 
   it("手动填邀请码:不存在的码报错;填了以手动的为准", async () => {
     const jar = await gate();
-    expect((await start(jar, { email: "carol@t.io", inviteCode: "ZZZZ9999" })).json().error).toBe("INVALID_INVITE_CODE");
+    expect((await signUp(jar, { email: "carol@t.io", inviteCode: "ZZZZ9999" })).json().error).toBe("INVALID_INVITE_CODE");
     const bob = await profileOf("bob@t.io");
     // 同时有推广链接 cookie(alice)和手动填写(bob):以手动填写为准
-    const r = await start({ ...jar, ref: aliceCode }, { email: "carol@t.io", inviteCode: ` ${bob.profile.code.toLowerCase()} ` }, "3.3.3.3");
-    expect(r.json().refCode).toBe(bob.profile.code);
-    await verifyCode(jar, "carol@t.io", lastCode("carol@t.io"), "3.3.3.3");
+    const r = await signUp({ ...jar, ref: aliceCode }, { email: "carol@t.io", inviteCode: ` ${bob.profile.code.toLowerCase()} ` }, "3.3.3.3");
+    expect(r.statusCode).toBe(200);
     expect((await profileOf("carol@t.io")).profile.referrerId).toBe(bob.user.id);
   });
 
   it("推广链接里的码无效时直接忽略,不影响注册", async () => {
-    const jar = await gate({ ref: "NOPE1234" });
-    const r = await start(jar, { email: "dave@t.io" }, "4.4.4.4");
-    expect(r.json().refCode).toBeNull();
-    expect((await verifyCode(jar, "dave@t.io", lastCode("dave@t.io"), "4.4.4.4")).statusCode).toBe(200);
+    const r = await signUp(await gate({ ref: "NOPE1234" }), { email: "dave@t.io" }, "4.4.4.4");
+    expect(r.statusCode).toBe(200);
+    expect((await profileOf("dave@t.io")).profile.referrerId).toBeNull();
   });
 
   it("登录要人机验证", async () => {
@@ -154,8 +139,176 @@ describe("邮箱注册", () => {
     expect(r.statusCode).toBe(200);
   });
 
+});
+
+describe("验证邮箱(充值、提现前)", () => {
+  const BONUS = 30;
+  const packageId = async (jar: Record<string, string>) => (await app.inject({ method: "GET", url: "/api/wallet", cookies: jar })).json().packages[0].id as string;
+  const grants = async (email: string) => {
+    const { user } = await profileOf(email);
+    return (await core.db.select().from(schema.rewardGrants).where(eq(schema.rewardGrants.userId, user.id))).filter((g) => g.reason === "signup_bonus");
+  };
+
+  it("没验证时可以逛、可以看钱包,但不能充值、提现、改提现地址、绑定 Telegram,也不会留下订单", async () => {
+    const jar = await member("unv@t.io");
+    const pkg = await packageId(jar);
+    const blocked: [string, Record<string, unknown>][] = [
+      ["/api/orders", { packageId: pkg }],
+      ["/api/affiliate/withdraw", { network: "bep20", cents: 5000, requestId: "unv-aff-wd-1" }],
+      ["/api/coins/withdraw", { network: "bep20", usdCents: 5000, requestId: "unv-coin-wd-1" }],
+      ["/api/affiliate/address", { network: "bep20", address: "0x" + "a".repeat(40) }],
+      ["/api/me/link-code", {}],
+    ];
+    for (const [url, body] of blocked) {
+      const r = await post(jar, url, body);
+      expect([url, r.statusCode, r.json().error]).toEqual([url, 403, "EMAIL_NOT_VERIFIED"]);
+    }
+    const { user } = await profileOf("unv@t.io");
+    expect(await core.db.select().from(schema.orders).where(eq(schema.orders.userId, user.id))).toHaveLength(0);
+  });
+
+  it("邮件发不出去:提示稍后再试,不占次数,马上可以重发", async () => {
+    const jar = await member("mailfail@t.io");
+    const send = vi.spyOn(mailer, "send").mockRejectedValueOnce(new Error("down"));
+    const r = await sendCode(jar);
+    expect([r.statusCode, r.json().error]).toEqual([502, "MAIL_FAILED"]);
+    send.mockRestore();
+    expect((await sendCode(jar)).statusCode).toBe(200);
+  });
+
+  it("要登录才能发验证码和验证", async () => {
+    expect((await sendCode({})).statusCode).toBe(401);
+    expect((await verifyCode({}, "123456")).statusCode).toBe(401);
+  });
+
+  it("发验证码 → 填错 → 填对:送积分、可以充值;再验证也不会重复送", async () => {
+    const jar = await member("vera@t.io", { locale: "zh-CN" });
+    let r = await sendCode(jar);
+    expect(r.json()).toMatchObject({ email: "vera@t.io", expiresInSeconds: 600, resendInSeconds: 60 });
+    const mail = mailer.outbox!.at(-1)!;
+    expect(mail.to).toBe("vera@t.io");
+    expect(mail.subject).toContain("验证码");
+    r = await sendCode(jar); // 60 秒内不能重发
+    expect([r.statusCode, r.json().error]).toEqual([429, "CODE_TOO_SOON"]);
+    const code = lastCode("vera@t.io");
+    expect(code).toMatch(/^\d{6}$/);
+    r = await verifyCode(jar, code === "000000" ? "111111" : "000000");
+    expect(r.json()).toMatchObject({ error: "CODE_INVALID", remaining: 4 });
+    expect((await me(jar)).balance.total).toBe(0);
+    r = await verifyCode(jar, code);
+    expect(r.statusCode).toBe(200);
+    expect(r.json().user).toMatchObject({ needsEmailVerify: false, balance: { total: BONUS } });
+    expect((await profileOf("vera@t.io")).user.emailVerifiedAt).toBeTruthy();
+    expect((await post(jar, "/api/orders", { packageId: await packageId(jar) })).statusCode).toBe(200);
+    // 已经验证过:不再发邮件,也不能再领一次
+    const mails = mailer.outbox!.length;
+    expect((await sendCode(jar)).json().error).toBe("EMAIL_ALREADY_VERIFIED");
+    expect((await verifyCode(jar, code)).json().error).toBe("EMAIL_ALREADY_VERIFIED");
+    expect(mailer.outbox!.length).toBe(mails);
+    expect(await grants("vera@t.io")).toHaveLength(1);
+  });
+
+  it("同一个验证码同时提交多次,只送一次积分", async () => {
+    const jar = await member("twice@t.io");
+    await sendCode(jar);
+    const code = lastCode("twice@t.io");
+    const rs = await Promise.all([1, 2, 3].map(() => verifyCode(jar, code)));
+    expect(rs.filter((r) => r.statusCode === 200)).toHaveLength(1);
+    expect(await grants("twice@t.io")).toHaveLength(1);
+    expect((await me(jar)).balance.total).toBe(BONUS);
+  });
+
+  it("验证码输错 5 次锁定,要重新获取", async () => {
+    const jar = await member("lock@t.io");
+    await sendCode(jar);
+    const code = lastCode("lock@t.io");
+    const wrong = code === "123456" ? "654321" : "123456";
+    for (let i = 0; i < 4; i++) expect((await verifyCode(jar, wrong)).json().error).toBe("CODE_INVALID");
+    expect((await verifyCode(jar, wrong)).json().error).toBe("CODE_LOCKED");
+    expect((await verifyCode(jar, code)).json().error).toBe("CODE_LOCKED");
+  });
+
+  it("验证码过期后不能用", async () => {
+    const jar = await member("late@t.io");
+    await sendCode(jar);
+    await core.db.update(schema.emailCodes).set({ expiresAt: new Date(Date.now() - 1000) }).where(eq(schema.emailCodes.email, "late@t.io"));
+    expect((await verifyCode(jar, lastCode("late@t.io"))).json().error).toBe("CODE_EXPIRED");
+  });
+
+  it("别人的验证码不能用,也不会消耗别人的次数", async () => {
+    const a = await member("own-a@t.io");
+    const b = await member("own-b@t.io");
+    await sendCode(a);
+    const code = lastCode("own-a@t.io");
+    expect((await verifyCode(b, code)).json().error).toBe("CODE_INVALID");
+    expect((await me(b)).needsEmailVerify).toBe(true);
+    expect((await verifyCode(a, code)).statusCode).toBe(200);
+  });
+
+  it("注册时邮箱写错了:验证前可以换一个;换的邮箱已被注册就不行", async () => {
+    const jar = await member("tpyo@t.io");
+    expect((await sendCode(jar, "bad-address")).json().error).toBe("INVALID_EMAIL");
+    expect((await sendCode(jar, "Alice@t.io")).json().error).toBe("EMAIL_TAKEN");
+    const r = await sendCode(jar, " Typo@T.io ");
+    expect(r.json()).toMatchObject({ email: "typo@t.io" });
+    expect((await me(jar)).email).toBe("tpyo@t.io"); // 没填对验证码之前不改
+    // 刷新页面后马上再点发送:告诉页面上一个验证码发到了哪个邮箱
+    expect((await sendCode(jar)).json()).toMatchObject({ error: "CODE_TOO_SOON", email: "typo@t.io" });
+    // 别的账号撞上同一个邮箱:只说要等,不说是谁的
+    const other = (await sendCode(await member("other@t.io"), "typo@t.io")).json();
+    expect(other.error).toBe("CODE_TOO_SOON");
+    expect(other.email).toBeUndefined();
+    expect((await verifyCode(jar, lastCode("typo@t.io"))).json().user).toMatchObject({ email: "typo@t.io", needsEmailVerify: false });
+    expect((await app.inject({ method: "POST", url: "/api/auth/login", payload: { email: "typo@t.io", password: "Secret123", captchaToken: "dev-pass" } })).statusCode).toBe(200);
+  });
+
+  it("两个账号抢同一个邮箱:只有一个能验证成功并领到积分", async () => {
+    const a = await member("race-a@t.io");
+    const b = await member("race-b@t.io");
+    await sendCode(a, "shared@t.io");
+    const codeA = lastCode("shared@t.io");
+    await ageCodes("shared@t.io");
+    await sendCode(b, "shared@t.io");
+    const codeB = lastCode("shared@t.io");
+    expect((await verifyCode(a, codeA)).statusCode).toBe(200);
+    const r = await verifyCode(b, codeB);
+    expect([r.statusCode, r.json().error]).toEqual([409, "EMAIL_TAKEN"]);
+    expect(await me(b)).toMatchObject({ email: "race-b@t.io", needsEmailVerify: true, balance: { total: 0 } });
+  });
+
+  it("一个账号每小时最多发 5 次,换不同邮箱也算在一起(防止拿来骚扰别人)", async () => {
+    const jar = await member("spam@t.io");
+    for (let i = 0; i < 5; i++) { expect((await sendCode(jar, `victim${i}@t.io`)).statusCode).toBe(200); await ageCodes(`victim${i}@t.io`); }
+    const r = await sendCode(jar, "victim9@t.io");
+    expect([r.statusCode, r.json().error]).toEqual([429, "TOO_MANY_CODES"]);
+  });
+
+  it("用邮件重设密码也算验证了邮箱:送积分、可以充值", async () => {
+    await member("reset-v@t.io");
+    await post({}, "/api/auth/reset/start", { email: "reset-v@t.io", captchaToken: "dev-pass" });
+    const r = await post({}, "/api/auth/reset/verify", { email: "reset-v@t.io", code: lastCode("reset-v@t.io"), password: "NewPass456", passwordConfirm: "NewPass456" });
+    expect(r.json().user).toMatchObject({ needsEmailVerify: false, balance: { total: BONUS } });
+    expect(await grants("reset-v@t.io")).toHaveLength(1);
+  });
+
+  it("以前没有验证标记、但已经领过注册积分的老账号:补验证不会再送一次", async () => {
+    const jar = await member("old@t.io");
+    const { user } = await profileOf("old@t.io");
+    await core.ledger.grantReward(user.id, BONUS, `signup:${user.id}`, "signup_bonus", 30);
+    await sendCode(jar);
+    expect((await verifyCode(jar, lastCode("old@t.io"))).json().user.balance.total).toBe(BONUS);
+    expect(await grants("old@t.io")).toHaveLength(1);
+  });
+
+  it("没有邮箱的 Telegram 用户不受影响,照样可以下单", async () => {
+    const { user } = await core.accounts.upsertTelegram({ id: 990011, firstName: "Tg" });
+    await core.accounts.confirmTelegramGate(user.id);
+    const [pkg] = await core.billing.packages();
+    expect((await core.billing.createOrder({ userId: user.id, packageId: pkg!.id, channel: "telegram", provider: "telegram_stars" })).order.status).toBe("pending");
+  });
+
   it("测试用发件箱能读到验证码", async () => {
-    const r = await app.inject({ method: "GET", url: "/api/dev/outbox?email=alice@t.io" });
+    const r = await app.inject({ method: "GET", url: "/api/dev/outbox?email=vera@t.io" });
     expect(r.json().last.code).toMatch(/^\d{6}$/);
   });
 });
@@ -164,28 +317,24 @@ describe("公开昵称", () => {
   const live = async () => (await app.inject({ method: "GET", url: "/api/live" })).json().hosts[0];
   const patch = (jar: Record<string, string>, nickname: string) => app.inject({ method: "PATCH", url: "/api/me", payload: { nickname }, cookies: jar });
 
-  it("邮箱注册必须填昵称,重复的不收,而且不会发验证码", async () => {
+  it("邮箱注册必须填昵称,重复的不收,而且不会建号", async () => {
     const jar = await gate();
-    const n = mailer.outbox!.length;
-    expect((await start(jar, { email: "nn1@t.io", nickname: undefined })).json().error).toBe("NICKNAME_REQUIRED");
-    expect((await start(jar, { email: "nn1@t.io", nickname: "  " })).json().error).toBe("NICKNAME_REQUIRED");
-    expect((await start(jar, { email: "nn1@t.io", nickname: "nn1@t.io" })).json().error).toBe("NICKNAME_INVALID");
-    const r = await start(jar, { email: "nn1@t.io", nickname: " ALICE " });
+    expect((await signUp(jar, { email: "nn1@t.io", nickname: undefined })).json().error).toBe("NICKNAME_REQUIRED");
+    expect((await signUp(jar, { email: "nn1@t.io", nickname: "  " })).json().error).toBe("NICKNAME_REQUIRED");
+    expect((await signUp(jar, { email: "nn1@t.io", nickname: "nn1@t.io" })).json().error).toBe("NICKNAME_INVALID");
+    const r = await signUp(jar, { email: "nn1@t.io", nickname: " ALICE " });
     expect(r.statusCode).toBe(409);
     expect(r.json().error).toBe("NICKNAME_TAKEN");
-    expect(mailer.outbox!.length).toBe(n);
+    expect(await core.db.select().from(schema.users).where(eq(schema.users.email, "nn1@t.io"))).toHaveLength(0);
   });
 
-  it("等验证码时昵称被别人抢先:验证码不作废,换一个昵称就能完成注册", async () => {
+  it("两个人同时用同一个昵称注册:只有一个成功,另一个换个昵称就行", async () => {
     const jar = await gate();
-    await start(jar, { email: "slow@t.io", nickname: "Racer" });
-    await start(jar, { email: "fast@t.io", nickname: "racer" });
-    expect((await verifyCode(jar, "fast@t.io", lastCode("fast@t.io"))).statusCode).toBe(200);
-    const code = lastCode("slow@t.io");
-    expect((await verifyCode(jar, "slow@t.io", code)).json().error).toBe("NICKNAME_TAKEN");
-    const r = await app.inject({ method: "POST", url: "/api/auth/register/verify", payload: { email: "slow@t.io", code, nickname: "Racer 2" }, cookies: jar, headers: { "cf-connecting-ip": nextIp() } });
-    expect(r.statusCode).toBe(200);
-    expect(r.json().user.nickname).toBe("Racer 2");
+    const rs = await Promise.all([signUp(jar, { email: "slow@t.io", nickname: "Racer" }), signUp(jar, { email: "fast@t.io", nickname: "racer" })]);
+    expect(rs.map((r) => r.statusCode).sort()).toEqual([200, 409]);
+    const lost = rs[0]!.statusCode === 409 ? "slow@t.io" : "fast@t.io";
+    expect(rs.find((r) => r.statusCode === 409)!.json().error).toBe("NICKNAME_TAKEN");
+    expect((await signUp(jar, { email: lost, nickname: "Racer 2" })).json().user.nickname).toBe("Racer 2");
   });
 
   it("没有昵称的账号不能在直播间发言或送礼,也不扣积分;设好昵称就可以,别人看到的是昵称", async () => {
@@ -252,12 +401,35 @@ describe("Google 登录", () => {
   });
 
   it("已用邮箱注册的人用同一邮箱的 Google 登录 → 自动绑定,不重复建号", async () => {
+    const jar = cookiesOf(await app.inject({ method: "POST", url: "/api/auth/login", payload: { email: "alice@t.io", password: "Secret123", captchaToken: "dev-pass" } }));
+    await sendCode(jar);
+    expect((await verifyCode(jar, lastCode("alice@t.io"))).statusCode).toBe(200);
     const r = await googleLogin(await gate(), "alice@t.io");
     expect(r.headers.location).toBe("http://web.test/");
     const a = await profileOf("alice@t.io");
     expect(a.user.googleSub).toBeTruthy();
     const all = await core.db.select().from(schema.users).where(eq(schema.users.email, "alice@t.io"));
     expect(all.length).toBe(1);
+  });
+
+  it("用别人邮箱抢先注册、但没验证过的账号:真正的主人用 Google 登录后,抢注的人就进不来了", async () => {
+    const squatter = await member("owner@gmail.com", { password: "Squat1234", passwordConfirm: "Squat1234" });
+    const r = await googleLogin(await gate(), "owner@gmail.com");
+    expect(r.headers.location).toBe("http://web.test/");
+    const owner = { sid: cookiesOf(r).sid! };
+    expect(await me(owner)).toMatchObject({ email: "owner@gmail.com", needsEmailVerify: false, balance: { total: 30 } });
+    expect(await me(squatter)).toBeNull();
+    const l = await app.inject({ method: "POST", url: "/api/auth/login", payload: { email: "owner@gmail.com", password: "Squat1234", captchaToken: "dev-pass" } });
+    expect(l.json().error).toBe("USE_GOOGLE_LOGIN");
+  });
+
+  it("已经验证过的邮箱账号绑定 Google:原来的密码和登录都保留,不重复送积分", async () => {
+    const jar = await member("linked@gmail.com");
+    await sendCode(jar);
+    await verifyCode(jar, lastCode("linked@gmail.com"));
+    await googleLogin(await gate(), "linked@gmail.com");
+    expect(await me(jar)).toMatchObject({ email: "linked@gmail.com", balance: { total: 30 } });
+    expect((await app.inject({ method: "POST", url: "/api/auth/login", payload: { email: "linked@gmail.com", password: "Secret123", captchaToken: "dev-pass" } })).statusCode).toBe(200);
   });
 
   it("新用户没做 18+ 确认 → 回登录页并提示", async () => {
@@ -316,6 +488,7 @@ describe("Google 登录:正式环境", () => {
     expect(mailer.outbox!.length).toBe(mails);
     const { user } = await profileOf("nina@gmail.com");
     expect(user.emailVerifiedAt).toBeTruthy();
+    expect((await live.inject({ method: "GET", url: "/api/me", cookies: { sid: sid.value } })).json().user).toMatchObject({ needsEmailVerify: false, balance: { total: 30 } });
     expect(user.nickname).toBeNull();
   });
 
@@ -367,7 +540,7 @@ describe("后台设置与生产环境", () => {
     expect((await prodApp.inject({ method: "GET", url: "/api/auth/google/mock?state=x" })).statusCode).toBe(404);
     expect((await prodApp.inject({ method: "GET", url: "/api/auth/google" })).headers.location).toContain("error=GOOGLE_NOT_CONFIGURED");
     expect((await prodApp.inject({ method: "GET", url: "/api/config" })).json().auth).toMatchObject({ google: false, captcha: { provider: "missing" } });
-    const r = await prodApp.inject({ method: "POST", url: "/api/auth/register/start", payload: { email: "p@t.io", password: "Secret123", passwordConfirm: "Secret123", captchaToken: "dev-pass" } });
+    const r = await prodApp.inject({ method: "POST", url: "/api/auth/signup", payload: { email: "p@t.io", password: "Secret123", passwordConfirm: "Secret123", captchaToken: "dev-pass" } });
     expect(r.json().error).toBe("CAPTCHA_FAILED");
   });
 });

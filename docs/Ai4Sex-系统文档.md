@@ -112,13 +112,16 @@ Ai4Sex 是一个面向海外的 AI 角色伴侣平台。用户在独立站或 Te
 | 方式 | 流程 |
 | --- | --- |
 | **使用 Google 继续(推荐)** | 放在最上面,带「推荐」标签。不用设密码,也不用收验证码。同一邮箱的老账号自动绑定,不会重复建号。 |
-| **邮箱注册(两步)** | 第 1 步:昵称(必填,2–20 个字,全站不重复,直播间里公开显示)、邮箱、安全密码、再次输入密码、邀请码(选填)、人机验证 → 发送 6 位邮箱验证码。第 2 步:填对验证码 → 建号并自动登录。 |
+| **邮箱注册(一步,先进站)** | 填昵称(必填,2–20 个字,全站不重复,直播间里公开显示)、邮箱、安全密码、再次输入密码、邀请码(选填)、人机验证 → 直接建号并自动登录,不用等邮件。 |
+| **验证邮箱(以后再做)** | 「我的」、钱包、推广中心、工作台里的「验证邮箱」卡片:发 6 位验证码 → 填对 → 发注册赠送积分,并开放充值、提现、改提现地址、绑定 Telegram。验证前可以换掉写错的邮箱。Google 注册视为已验证,积分马上到账。 |
 | **邮箱登录** | 邮箱 + 密码 + 人机验证(后台可关)。用 Google 注册的账号去输密码,会提示改用 Google。 |
 | **忘记密码** | 登录页「忘记密码?」→ 填邮箱 + 人机验证 → 6 位重设码 → 填验证码和两次新密码 → 自动登录。 |
 | **Telegram** | 在 Bot 里点 `/start` 即建号。可以用 6 位码 `/link` 合并到网站账号。 |
 
 **规则**
 
+- **没验证邮箱的限制**(服务器强制):不能充值、提现、改提现地址、绑定 Telegram,注册赠送也不发;其他都能用。每个账号的注册赠送只发一次。只有 Telegram、没有邮箱的用户不受影响。
+- **防止抢注**:没验证过的账号,如果有人用同一邮箱的 Google 登录,原密码作废、其他登录全部退出;用「忘记密码」拿回账号也一样会退出其他登录。
 - **安全密码**:8–128 位,必须同时包含字母和数字。注册页有强度条;两次不一致会马上提示。
 - **验证码**:6 位数字,只保存哈希,不保存原码。默认值都可以在后台改:
 
@@ -126,7 +129,7 @@ Ai4Sex 是一个面向海外的 AI 角色伴侣平台。用户在独立站或 Te
   | --- | --- |
   | 有效期 | 10 分钟 |
   | 重发间隔 | 60 秒 |
-  | 每个邮箱每小时最多发 | 5 次 |
+  | 每个账号 / 每个邮箱每小时最多发 | 5 次 |
   | 输错锁定 | 5 次后锁定,要重新获取 |
 
   邮件按网站语言发,共 8 种。
@@ -540,7 +543,7 @@ Ai4Sex 是一个面向海外的 AI 角色伴侣平台。用户在独立站或 Te
 | 范围 | 表 | 说明 |
 | --- | --- | --- |
 | 账号 | `users` | 邮箱、密码哈希、`google_sub`、邮箱验证时间、Telegram、语言、国家、状态、语音回复开关;`session_epoch`(重设密码后 +1,之前的登录全部失效) |
-| | `email_codes` | 邮箱验证码(哈希;用途:注册 / 重设密码)、待建号资料、输错次数、过期时间 |
+| | `email_codes` | 邮箱验证码(哈希;用途:验证邮箱 / 重设密码)、所属账号、输错次数、过期时间 |
 | | `age_confirmations` | 18+ 确认记录 |
 | | `link_codes` | Telegram 绑定码 |
 | | `admins` | 后台账号、角色、两步验证 |
@@ -583,7 +586,7 @@ Ai4Sex 是一个面向海外的 AI 角色伴侣平台。用户在独立站或 Te
 | 分组 | 接口 |
 | --- | --- |
 | 基础 | `GET /config`(语言、价格、注册赠送、支付方式、登录方式)、`GET /health`、`POST /gate`(18+ 确认) |
-| 登录注册 | `POST /auth/register/start`、`POST /auth/register/verify`、`POST /auth/login`、`POST /auth/reset/start`、`POST /auth/reset/verify`(忘记密码)、`POST /auth/logout`、`GET /auth/google`、`GET /auth/google/callback`、`POST /ref`(记住推广码) |
+| 登录注册 | `POST /auth/signup`、`POST /me/email/start`、`POST /me/email/verify`(验证邮箱)、`POST /auth/login`、`POST /auth/reset/start`、`POST /auth/reset/verify`(忘记密码)、`POST /auth/logout`、`GET /auth/google`、`GET /auth/google/callback`、`POST /ref`(记住推广码) |
 | 个人 | `GET/PATCH /me`、`POST /me/gate`、`POST /me/link-code`、`POST /me/voice-reply`、**`GET /me/memories`** |
 | 角色与聊天 | `GET /characters`;`GET /chat/:slug`(含 `memory` 记忆状态和其中的 `intimacy` 亲密度);`POST /chat/:slug/messages`、`/voice`、`/photo`、`/video`(都返回最新 `memory`、`memoryReset`、`intimacyUp` 升级信息);`GET /chat/messages/:id` |
 | 钱包 | `GET /wallet`、`POST /orders`、`GET /orders/:id`、`POST /webhooks/nowpayments` |
@@ -591,7 +594,7 @@ Ai4Sex 是一个面向海外的 AI 角色伴侣平台。用户在独立站或 Te
 | 直播 | `GET /live`、`GET /live/:slug`、`GET /live/:id/events`、`POST /live/:id/messages`、`POST /live/:id/gifts`、`/studio/...`、`POST /coins/withdraw`、`GET /attune/embed`、`GET /attune/sso` |
 | 推广 | `GET /affiliate`、`POST /affiliate/address`、`POST /affiliate/convert`、`POST /affiliate/withdraw` |
 | 公告 | `GET /announcements`、`POST /announcements/:id/ack` |
-| 仅开发环境 | `POST /auth/register`(免验证码)、`GET /dev/outbox`(读验证码)、`GET /auth/google/mock`(模拟 Google)、`POST /dev/memory-shift`(把记忆时间往前拨、设亲密度,测试 7 天清零和每天衰减)、`POST /pay/mock/:id/complete` |
+| 仅开发环境 | `POST /auth/register`(直接建已验证的账号)、`GET /dev/outbox`(读验证码)、`GET /auth/google/mock`(模拟 Google)、`POST /dev/memory-shift`(把记忆时间往前拨、设亲密度,测试 7 天清零和每天衰减)、`POST /pay/mock/:id/complete` |
 
 **后台接口(`/admin-api`)**:登录、两步验证、首页、用户(详情、调账、封禁、**手动清零记忆**)、登录注册状态、**记忆与亲密度**、角色与分类、聊天媒体状态、上游调用、订单与退款、积分包、提现审核、对账、推广联盟、画布、知音、公告、设置、操作日志、登录日志、管理员、图片上传。
 
@@ -636,7 +639,7 @@ pnpm dev            # 网站 3000、后台 3001、API 4000、知音 3100
 **上线前必须做**
 
 - [ ] `NODE_ENV=production`、`SESSION_SECRET`(32 位以上随机)、`DATABASE_URL`(PostgreSQL)、修改管理员密码。
-- [ ] 填 Google 登录、Cloudflare Turnstile、Resend 三组 key,否则用户无法用邮箱注册。
+- [ ] 填 Google 登录、Cloudflare Turnstile、Resend 三组 key,否则用户无法用邮箱注册(人机验证)、无法验证邮箱和充值(Resend)。
 - [ ] 接入真实上游 key,并在后台核对每个模型的价格和参数。
 - [ ] 支付:`PAYMENT_MODE=nowpayments`(正式环境禁止模拟支付),先用测试网验证。
 - [ ] 网站放在 Cloudflare 后面,源站只允许 Cloudflare 访问(地区屏蔽、限流、防自推荐依赖 Cloudflare 提供的国家和 IP)。

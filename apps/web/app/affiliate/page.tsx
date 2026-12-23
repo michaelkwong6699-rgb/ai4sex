@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import QRCode from "qrcode";
 import { useApp } from "@/lib/app";
 import { api, ApiError, rid } from "@/lib/api";
+import { VerifyEmail } from "@/components/VerifyEmail";
 import type { DictKey } from "@/lib/dict";
 
 const $ = (c: number) => (c / 100).toFixed(2);
@@ -75,6 +76,7 @@ export default function Affiliate() {
         ))}
       </div>
 
+      <VerifyEmail />
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="card p-4">
           <h2 className="mb-2 font-semibold">{t("aff_team")}</h2>
@@ -113,7 +115,7 @@ export default function Affiliate() {
             <input className="input" placeholder={t("aff_amount")} value={wd.amount} onChange={(e) => setWd({ ...wd, amount: e.target.value })} inputMode="decimal" />
           </div>
           <p className="text-xs text-white/50">{t("aff_fee", { f: fee, net: $(Math.max(0, amountCents - Math.ceil((amountCents * fee) / 100))) })}</p>
-          <button className="btn-primary w-full" disabled={!amountCents} onClick={async () => {
+          <button className="btn-primary w-full" disabled={!amountCents || me.needsEmailVerify} onClick={async () => {
             setMsg(null);
             try { await api("/api/affiliate/withdraw", { body: { network: wd.network, cents: amountCents, requestId: rid() } }); setWd({ ...wd, amount: "" }); setMsg({ ok: true, text: t("aff_done") }); load(); }
             catch (e) { err(e); }
@@ -127,7 +129,7 @@ export default function Affiliate() {
           <div key={n} className="flex gap-2">
             <span className="w-16 shrink-0 pt-2.5 text-sm text-white/60">{n.toUpperCase()}</span>
             <input className="input font-mono text-sm" value={addr[n]} placeholder={n === "bep20" ? "0x…" : "T…"} onChange={(e) => setAddr({ ...addr, [n]: e.target.value })} />
-            <button className="btn-ghost shrink-0" onClick={async () => {
+            <button className="btn-ghost shrink-0" disabled={me.needsEmailVerify} onClick={async () => {
               setMsg(null);
               try { await api("/api/affiliate/address", { body: { network: n, address: addr[n] } }); setMsg({ ok: true, text: t("saved") }); load(); }
               catch (e) { err(e); }

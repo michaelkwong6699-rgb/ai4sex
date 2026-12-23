@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { and, asc, desc, eq, gte, ilike, inArray, isNull, lt, or, sql, count, isNotNull } from "drizzle-orm";
+import { and, asc, desc, eq, gte, ilike, inArray, isNull, lt, or, sql, count, isNotNull, type SQL } from "drizzle-orm";
 import type { DB } from "./db/client.js";
 import {
   admins, affiliateProfiles, affiliateLedger, commissions, withdrawals, ageConfirmations, announcementAcks, announcements, auditLogs, canvasCreations, characters, characterCategories, conversations, emailCodes,
@@ -149,6 +149,20 @@ export function createCore(deps: CoreDeps) {
     const b = await settings.get("signup_bonus");
     if (b.credits > 0) await ledger.grantReward(userId, b.credits, `signup:${userId}`, "signup_bonus", b.validDays);
   }
+  /**
+   * 第一次确认邮箱是本人的(填对验证码 / 用邮件重设密码 / 用同邮箱的 Google 登录):记下验证时间,并发注册赠送。
+   * 两件事在同一个事务里,要么都成要么都不成;以前已经验证过的账号只改 set 里的内容,不会再送。
+   */
+  async function confirmEmail(userId: string, email: string, set: Partial<typeof users.$inferInsert>, opts: { endSessions?: boolean } = {}) {
+    const b = await settings.get("signup_bonus"); // 事务外先读好:PGlite 只有一个连接,事务里再用外面的 db 会卡住
+    return uniqueGuard(() => db.transaction(async (tx) => {
+      const [before] = await tx.select().from(users).where(eq(users.id, userId)).for("update");
+      if (!before || before.email !== email) return undefined;
+      const [u] = await tx.update(users).set({ ...set, emailVerifiedAt: before.emailVerifiedAt ?? new Date(), ...(opts.endSessions ? { sessionEpoch: before.sessionEpoch + 1 } : {}) }).where(eq(users.id, userId)).returning();
+      if (!before.emailVerifiedAt && b.credits > 0) await createLedger(tx as unknown as DB).grantReward(userId, b.credits, `signup:${userId}`, "signup_bonus", b.validDays);
+      return u;
+    }));
+  }
 
   const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
   /** 昵称 → 存库的两列;不合格直接报错 */
@@ -157,29 +171,31 @@ export function createCore(deps: CoreDeps) {
     if (!nickname) throw new AppError("NICKNAME_INVALID");
     return { nickname, nicknameKey: nicknameKey(nickname) };
   };
-  /** 两个人同时抢同一个昵称时,由数据库的唯一索引裁决,后到的报「已被使用」 */
-  const nicknameGuard = async <T>(run: () => Promise<T>): Promise<T> => {
+  /** 两个人同时抢同一个昵称 / 邮箱时,由数据库的唯一索引裁决,后到的报「已被使用」 */
+  const uniqueGuard = async <T>(run: () => Promise<T>): Promise<T> => {
     try { return await run(); } catch (e: any) {
       const pg = e?.cause ?? e;
-      if (pg?.code === "23505" && `${pg.constraint ?? ""} ${pg.message ?? ""}`.includes("users_nickname_uq")) throw new AppError("NICKNAME_TAKEN", 409);
+      const what = `${pg?.constraint ?? ""} ${pg?.message ?? ""}`;
+      if (pg?.code === "23505" && what.includes("users_nickname_uq")) throw new AppError("NICKNAME_TAKEN", 409);
+      if (pg?.code === "23505" && what.includes("users_email_uq")) throw new AppError("EMAIL_TAKEN", 409);
       throw e;
     }
   };
-  /** 建网站账号:18+ 确认、地区限制、推广关系、注册赠送 */
+  /** 建网站账号:18+ 确认、地区限制、推广关系。注册赠送要等邮箱验证过才发(防刷号) */
   async function createWebUser(input: { email: string; passwordHash: string | null; googleSub?: string; emailVerified: boolean; displayName?: string; nickname?: string; locale?: string; country?: string | null; ageConfirmed: boolean; ip?: string; userAgent?: string; refCode?: string | null }) {
     if (!input.ageConfirmed) throw new AppError("AGE_GATE_REQUIRED", 403);
     if (await region.isBlocked(input.country)) throw new AppError("REGION_BLOCKED", 451);
     const [exists] = await db.select({ id: users.id }).from(users).where(eq(users.email, input.email));
     if (exists) throw new AppError("EMAIL_TAKEN", 409);
     const nick = input.nickname !== undefined ? nicknameCols(input.nickname) : {};
-    const [u] = await nicknameGuard(() => db.insert(users).values({
+    const [u] = await uniqueGuard(() => db.insert(users).values({
       ...nick, email: input.email, passwordHash: input.passwordHash, googleSub: input.googleSub ?? null, emailVerifiedAt: input.emailVerified ? new Date() : null,
       displayName: input.displayName?.trim().slice(0, 40) || input.email.split("@")[0]!,
       locale: normalizeLocale(input.locale, input.country), country: input.country ?? null, source: "web",
     }).returning());
     await gate.record({ userId: u!.id, channel: "web", country: input.country, ip: input.ip, userAgent: input.userAgent });
     await affiliate.ensureProfile(u!.id, { refCode: input.refCode, ipHash: ipHash(input.ip) });
-    await grantSignupBonus(u!.id);
+    if (input.emailVerified) await grantSignupBonus(u!.id);
     return (await accounts.byId(u!.id))!;
   }
   const inviteCodeExists = async (code: string) => {
@@ -200,15 +216,15 @@ export function createCore(deps: CoreDeps) {
   const strongPassword = (p: string) => p.length >= 8 && p.length <= 128 && /[A-Za-z]/.test(p) && /\d/.test(p);
 
   /** 核对邮箱验证码:过期 / 输错计数 / 锁定,对了就作废(只能用一次) */
-  async function consumeCode(email: string, purpose: "register" | "reset", code: string, maxAttempts: number) {
-    const [row] = await db.select().from(emailCodes).where(and(eq(emailCodes.email, email), eq(emailCodes.purpose, purpose), isNull(emailCodes.consumedAt)))
+  async function consumeCode(whose: SQL, purpose: "verify" | "reset", code: string, maxAttempts: number) {
+    const [row] = await db.select().from(emailCodes).where(and(whose, eq(emailCodes.purpose, purpose), isNull(emailCodes.consumedAt)))
       .orderBy(desc(emailCodes.createdAt)).limit(1);
     if (!row) throw new AppError("CODE_INVALID");
     if (row.expiresAt.getTime() < Date.now()) throw new AppError("CODE_EXPIRED");
     // 先占用一次机会再比对:同时发很多请求猜码,也只能猜 maxAttempts 次
     const [tried] = await db.update(emailCodes).set({ attempts: sql`${emailCodes.attempts} + 1` }).where(and(eq(emailCodes.id, row.id), lt(emailCodes.attempts, maxAttempts))).returning();
     if (!tried) throw new AppError("CODE_LOCKED", 429);
-    if (!/^\d{6}$/.test(code.trim()) || codeHashOf(email, code.trim()) !== row.codeHash) {
+    if (!/^\d{6}$/.test(code.trim()) || codeHashOf(row.email, code.trim()) !== row.codeHash) {
       throw new AppError(tried.attempts >= maxAttempts ? "CODE_LOCKED" : "CODE_INVALID", 400, { remaining: Math.max(0, maxAttempts - tried.attempts) });
     }
     const [used] = await db.update(emailCodes).set({ consumedAt: new Date() }).where(and(eq(emailCodes.id, row.id), isNull(emailCodes.consumedAt))).returning();
@@ -249,69 +265,27 @@ export function createCore(deps: CoreDeps) {
       const email = input.email.trim().toLowerCase();
       if (!strongPassword(input.password)) throw new AppError("PASSWORD_WEAK");
       if (input.password !== input.passwordConfirm) throw new AppError("PASSWORD_MISMATCH");
-      const row = await consumeCode(email, "reset", input.code, cfg.maxAttempts);
+      const row = await consumeCode(eq(emailCodes.email, email), "reset", input.code, cfg.maxAttempts);
       const uid = (row.payload as { userId: string }).userId;
-      const [u] = await db.update(users).set({
-        passwordHash: hashPassword(input.password), emailVerifiedAt: sql`coalesce(${users.emailVerifiedAt}, now())`, sessionEpoch: sql`${users.sessionEpoch} + 1`,
-      }).where(and(eq(users.id, uid), eq(users.email, email))).returning();
+      const u = await confirmEmail(uid, email, { passwordHash: hashPassword(input.password) }, { endSessions: true });
       if (!u) throw new AppError("CODE_INVALID");
       if (u.status !== "active") throw new AppError("ACCOUNT_BANNED", 403);
       return u;
     },
   };
 
-  /** 邮箱注册:第一步填资料 → 发验证码;第二步填验证码 → 建号并登录 */
+  /** 邮箱注册:填完资料就建号进站,邮箱以后再验证(见 emailVerify);充值、提现前必须先验证 */
   const signup = {
-    async start(input: { email: string; password: string; passwordConfirm: string; inviteCode?: string | null; refCookie?: string | null; nickname?: string | null; locale?: string; country?: string | null; ageConfirmed: boolean; ip?: string }) {
-      const cfg = await settings.get("auth");
-      if (!cfg.emailEnabled) throw new AppError("EMAIL_SIGNUP_DISABLED", 403);
+    async email(input: { email: string; password: string; passwordConfirm: string; inviteCode?: string | null; refCookie?: string | null; nickname?: string | null; locale?: string; country?: string | null; ageConfirmed: boolean; ip?: string; userAgent?: string }) {
+      if (!(await settings.get("auth")).emailEnabled) throw new AppError("EMAIL_SIGNUP_DISABLED", 403);
       const email = input.email.trim().toLowerCase();
       if (!EMAIL_RE.test(email) || email.length > 200) throw new AppError("INVALID_EMAIL");
       if (!strongPassword(input.password)) throw new AppError("PASSWORD_WEAK");
       if (input.password !== input.passwordConfirm) throw new AppError("PASSWORD_MISMATCH");
-      if (!input.ageConfirmed) throw new AppError("AGE_GATE_REQUIRED", 403);
-      if (await region.isBlocked(input.country)) throw new AppError("REGION_BLOCKED", 451);
-      const [exists] = await db.select({ id: users.id }).from(users).where(eq(users.email, email));
-      if (exists) throw new AppError("EMAIL_TAKEN", 409);
       if (!input.nickname?.trim()) throw new AppError("NICKNAME_REQUIRED");
-      const nick = nicknameCols(input.nickname);
-      const [nickTaken] = await db.select({ id: users.id }).from(users).where(eq(users.nicknameKey, nick.nicknameKey));
-      if (nickTaken) throw new AppError("NICKNAME_TAKEN", 409);
+      const { nickname } = nicknameCols(input.nickname);
       const refCode = await resolveRef(input.inviteCode, input.refCookie);
-      const recent = await db.select().from(emailCodes)
-        .where(and(eq(emailCodes.email, email), eq(emailCodes.purpose, "register"), gte(emailCodes.createdAt, new Date(Date.now() - 3600_000))))
-        .orderBy(desc(emailCodes.createdAt));
-      const wait = recent[0] ? cfg.resendSeconds - Math.floor((Date.now() - recent[0].createdAt.getTime()) / 1000) : 0;
-      if (wait > 0) throw new AppError("CODE_TOO_SOON", 429, { retryAfter: wait });
-      if (recent.length >= cfg.maxCodesPerHour) throw new AppError("TOO_MANY_CODES", 429);
-      const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, "0");
-      await db.update(emailCodes).set({ consumedAt: new Date() }).where(and(eq(emailCodes.email, email), eq(emailCodes.purpose, "register"), isNull(emailCodes.consumedAt))); // 旧验证码作废
-      const locale = normalizeLocale(input.locale, input.country);
-      const [row] = await db.insert(emailCodes).values({
-        email, purpose: "register", codeHash: codeHashOf(email, code), ipHash: ipHash(input.ip),
-        payload: { passwordHash: hashPassword(input.password), refCode, nickname: nick.nickname, locale, country: input.country ?? null },
-        expiresAt: new Date(Date.now() + cfg.codeTtlMinutes * 60_000),
-      }).returning();
-      try { await mailer.send({ to: email, ...verificationMail(locale, code, cfg.codeTtlMinutes) }); }
-      catch (e) { await db.delete(emailCodes).where(eq(emailCodes.id, row!.id)); throw new AppError("MAIL_FAILED", 502); }
-      return { email, expiresInSeconds: cfg.codeTtlMinutes * 60, resendInSeconds: cfg.resendSeconds, refCode };
-    },
-    /** nickname:等验证码期间昵称被别人用掉时,用同一个验证码换一个昵称再提交 */
-    async verify(input: { email: string; code: string; nickname?: string; ip?: string; userAgent?: string }) {
-      const cfg = await settings.get("auth");
-      const email = input.email.trim().toLowerCase();
-      const row = await consumeCode(email, "register", input.code, cfg.maxAttempts);
-      const p = row.payload as { passwordHash: string; refCode: string | null; nickname?: string; locale: string; country: string | null };
-      const nickname = input.nickname ?? p.nickname;
-      try {
-        return await createWebUser({ email, passwordHash: p.passwordHash, emailVerified: true, displayName: nickname, nickname, locale: p.locale, country: p.country, ageConfirmed: true, ip: input.ip, userAgent: input.userAgent, refCode: p.refCode });
-      } catch (e) {
-        // 只是昵称不行:验证码退回去,换个昵称可以接着用
-        if (e instanceof AppError && e.code.startsWith("NICKNAME_")) {
-          await db.update(emailCodes).set({ consumedAt: null, attempts: sql`greatest(${emailCodes.attempts} - 1, 0)` }).where(eq(emailCodes.id, row.id));
-        }
-        throw e;
-      }
+      return createWebUser({ email, passwordHash: hashPassword(input.password), emailVerified: false, displayName: nickname, nickname, locale: input.locale, country: input.country, ageConfirmed: input.ageConfirmed, ip: input.ip, userAgent: input.userAgent, refCode });
     },
     /** Google 登录:已绑定 → 登录;同邮箱老账号 → 绑定后登录;新用户 → 建号(需要已做 18+ 确认) */
     async google(input: { sub: string; email: string; emailVerified: boolean; name?: string; locale?: string; country?: string | null; ageConfirmed: boolean; ip?: string; userAgent?: string; refCookie?: string | null }) {
@@ -323,8 +297,11 @@ export function createCore(deps: CoreDeps) {
       const [byEmail] = await db.select().from(users).where(eq(users.email, email));
       if (byEmail) {
         if (byEmail.status === "banned") throw new AppError("ACCOUNT_BANNED", 403);
-        const [u] = await db.update(users).set({ googleSub: input.sub, emailVerifiedAt: byEmail.emailVerifiedAt ?? new Date() }).where(eq(users.id, byEmail.id)).returning();
-        return { user: u!, created: false };
+        // 没验证过的账号可能是别人拿这个邮箱抢注的:清掉原密码、退出所有登录,只认 Google 证明过的主人
+        const takeover = !byEmail.emailVerifiedAt;
+        const u = await confirmEmail(byEmail.id, email, { googleSub: input.sub, ...(takeover ? { passwordHash: null } : {}) }, { endSessions: takeover });
+        if (!u) throw new AppError("GOOGLE_FAILED");
+        return { user: u, created: false };
       }
       const refCode = await resolveRef(null, input.refCookie);
       const u = await createWebUser({ email, passwordHash: null, googleSub: input.sub, emailVerified: true, displayName: input.name, locale: input.locale, country: input.country, ageConfirmed: input.ageConfirmed, ip: input.ip, userAgent: input.userAgent, refCode });
@@ -332,13 +309,67 @@ export function createCore(deps: CoreDeps) {
     },
   };
 
+  /** 登录后验证邮箱:发 6 位验证码 → 填对就算验证,同时发注册赠送。验证之前可以顺便把写错的邮箱换掉 */
+  const emailVerify = {
+    async start(userId: string, input: { email?: string; ip?: string } = {}) {
+      const cfg = await settings.get("auth");
+      const u = await unverifiedUser(userId);
+      const email = (input.email ?? u.email ?? "").trim().toLowerCase();
+      if (!EMAIL_RE.test(email) || email.length > 200) throw new AppError("INVALID_EMAIL");
+      const [owner] = await db.select({ id: users.id }).from(users).where(eq(users.email, email));
+      if (owner && owner.id !== u.id) throw new AppError("EMAIL_TAKEN", 409);
+      // 次数按「这个账号 + 这个邮箱」一起算:换着邮箱发也不能超,免得被拿来骚扰别人
+      const recent = await db.select().from(emailCodes)
+        .where(and(or(eq(emailCodes.email, email), codeOwner(u.id)), eq(emailCodes.purpose, "verify"), gte(emailCodes.createdAt, new Date(Date.now() - 3600_000))))
+        .orderBy(desc(emailCodes.createdAt));
+      const wait = recent[0] ? cfg.resendSeconds - Math.floor((Date.now() - recent[0].createdAt.getTime()) / 1000) : 0;
+      if (wait > 0) { // 刚发过:如果是这个账号自己要的,告诉页面发到了哪个邮箱,好接着填
+        const mine = (recent[0]!.payload as { userId?: string }).userId === u.id;
+        throw new AppError("CODE_TOO_SOON", 429, { retryAfter: wait, ...(mine ? { email: recent[0]!.email } : {}) });
+      }
+      if (recent.length >= cfg.maxCodesPerHour) throw new AppError("TOO_MANY_CODES", 429);
+      const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, "0");
+      await db.update(emailCodes).set({ consumedAt: new Date() }).where(and(codeOwner(u.id), eq(emailCodes.purpose, "verify"), isNull(emailCodes.consumedAt))); // 旧验证码作废
+      const [row] = await db.insert(emailCodes).values({
+        email, purpose: "verify", codeHash: codeHashOf(email, code), ipHash: ipHash(input.ip), payload: { userId: u.id },
+        expiresAt: new Date(Date.now() + cfg.codeTtlMinutes * 60_000),
+      }).returning();
+      try { await mailer.send({ to: email, ...verificationMail(u.locale, code, cfg.codeTtlMinutes) }); }
+      catch { await db.delete(emailCodes).where(eq(emailCodes.id, row!.id)); throw new AppError("MAIL_FAILED", 502); }
+      return { email, expiresInSeconds: cfg.codeTtlMinutes * 60, resendInSeconds: cfg.resendSeconds };
+    },
+    async verify(userId: string, code: string) {
+      const cfg = await settings.get("auth");
+      const before = await unverifiedUser(userId);
+      const row = await consumeCode(codeOwner(userId), "verify", code, cfg.maxAttempts);
+      const u = await confirmEmail(userId, before.email!, { email: row.email });
+      if (!u) throw new AppError("CODE_INVALID");
+      return u;
+    },
+  };
+  const codeOwner = (userId: string) => sql`${emailCodes.payload}->>'userId' = ${userId}`;
+  const unverifiedUser = async (userId: string) => {
+    const u = await accounts.byId(userId);
+    if (!u?.email) throw new AppError("NOT_FOUND", 404);
+    if (u.emailVerifiedAt) throw new AppError("EMAIL_ALREADY_VERIFIED", 409);
+    return u;
+  };
+
   const accounts = {
-    /** 直接建号(内部和测试用;网站注册走 signup.start → signup.verify,要邮箱验证码) */
+    /** 有邮箱但还没验证。只有 Telegram 的用户没有邮箱,不需要验证 */
+    needsEmailVerify: (u: { email: string | null; emailVerifiedAt: Date | null }) => !!u.email && !u.emailVerifiedAt,
+    /** 充值、提现、改提现地址、绑定 Telegram 之前都要过这一关 */
+    async requireVerifiedEmail(userId: string) {
+      const u = await accounts.byId(userId);
+      if (!u) throw new AppError("USER_NOT_FOUND", 404);
+      if (accounts.needsEmailVerify(u)) throw new AppError("EMAIL_NOT_VERIFIED", 403);
+    },
+    /** 直接建号并当作已验证邮箱(内部和测试用;网站注册走 signup.email) */
     async register(input: { email: string; password: string; displayName?: string; nickname?: string; locale?: string; country?: string | null; ageConfirmed: boolean; ip?: string; userAgent?: string; refCode?: string | null }) {
       const email = input.email.trim().toLowerCase();
       if (!EMAIL_RE.test(email)) throw new AppError("INVALID_EMAIL");
       if (input.password.length < 8) throw new AppError("PASSWORD_TOO_SHORT");
-      return createWebUser({ ...input, email, passwordHash: hashPassword(input.password), emailVerified: false });
+      return createWebUser({ ...input, email, passwordHash: hashPassword(input.password), emailVerified: true });
     },
     async login(email: string, password: string) {
       const [u] = await db.select().from(users).where(eq(users.email, email.trim().toLowerCase()));
@@ -357,7 +388,7 @@ export function createCore(deps: CoreDeps) {
     /** 设 / 改公开昵称:全站不重复,不能清空 */
     async setNickname(id: string, raw: string) {
       const nick = nicknameCols(raw);
-      const [u] = await nicknameGuard(() => db.update(users).set(nick).where(eq(users.id, id)).returning());
+      const [u] = await uniqueGuard(() => db.update(users).set(nick).where(eq(users.id, id)).returning());
       if (!u) throw new AppError("NOT_FOUND", 404);
       return u;
     },
@@ -392,6 +423,7 @@ export function createCore(deps: CoreDeps) {
     },
     /** 网站生成 6 位绑定码,10 分钟有效。 */
     async createLinkCode(userId: string) {
+      await accounts.requireVerifiedEmail(userId);
       for (let i = 0; i < 10; i++) {
         const code = String(crypto.randomInt(100000, 1000000));
         const fresh = { userId, expiresAt: new Date(Date.now() + 10 * 60_000) };
@@ -1039,6 +1071,7 @@ export function createCore(deps: CoreDeps) {
     },
     async createOrder(input: { userId: string; packageId: string; channel: "web" | "telegram"; provider?: "telegram_stars" }) {
       const u = await assertCanUse(input.userId);
+      await accounts.requireVerifiedEmail(u.id);
       const [p] = await db.select().from(creditPackages).where(eq(creditPackages.id, input.packageId));
       if (!p || !p.isActive) throw new AppError("PACKAGE_NOT_FOUND", 404);
       const providerName = input.provider ?? deps.payments.name;
@@ -1707,7 +1740,7 @@ export function createCore(deps: CoreDeps) {
     attune, userTier: (uid) => canvas.userTier(uid),
     tierRank: async (key) => (await settings.get("canvas")).tiers.findIndex((t) => t.key === key),
   });
-  return { db, ledger, settings, affiliate, canvas, attune, render, attuneBridge, region, gate, accounts, signup, passwordReset, mailer, chars, chat, billing, notices, admin: adminSvc, audit, saveMedia, mediaPath: resolveLocal, chatMedia: media };
+  return { db, ledger, settings, affiliate, canvas, attune, render, attuneBridge, region, gate, accounts, signup, emailVerify, passwordReset, mailer, chars, chat, billing, notices, admin: adminSvc, audit, saveMedia, mediaPath: resolveLocal, chatMedia: media };
 }
 
 export type Core = ReturnType<typeof createCore>;

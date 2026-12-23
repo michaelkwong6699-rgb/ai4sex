@@ -9,7 +9,7 @@ const dict: Partial<Dict> = {
   gate_reconfirm: "免責事項が更新されました。続けるには再度確認してください。",
   nav_companions: "キャラクター", nav_wallet: "ウォレット", nav_me: "マイページ", nav_login: "ログイン", nav_register: "新規登録", nav_logout: "ログアウト",
   credits: "クレジット", hero_title: "あなたの AI パートナーが待っています", hero_sub: "チャットも、写真のおねだりも。いつでも、あなたの言葉で。",
-  bonus_hint: "新規登録で {n} クレジットプレゼント", start_chat: "話しかける",
+  bonus_hint: "新規会員に {n} クレジットプレゼント", start_chat: "話しかける",
   vr_toggle: "音声で返信", vr_each: "1回 {n} 💎", mic_tap: "ボイスを録音", mic_stop: "停止して送信", recording: "録音中… {s}秒 / {max}秒", mic_denied: "マイクがブラウザでブロックされています。ボイスを送るにはブラウザ設定で許可してください。", voice_cost: "ボイス:認識 {i} + チャット {c} + 音声返信 {r} 💎", ph_title: "写真をおねだり", ph_prompt: "任意:服装や場所は?例:夕暮れのビーチで", ph_go: "撮影 · {n} 💎", vd_title: "動画をおねだり", vd_model: "モデル", vd_len: "長さ", vd_prompt: "任意:どんな動き?例:手を振って投げキッス", vd_go: "動画を作成 · {n} 💎", vd_tier: "あなたのランク:{tier} · 1本最大 {max} 秒", vd_pending: "動画を撮影中…通常 1〜5 分", vd_failed: "動画を作れませんでした。クレジットは返金しました。", vd_upgrade: "{sec} 秒の動画には {tier} 以上の会員ランクが必要です。チャージで長い動画が解放されます。", vd_model_max: "このモデルは最大 {max} 秒", voice_failed: "(今回は音声を作れませんでした・課金なし)", err_voice_long: "ボイスが長すぎます(最大 {n} 秒)", per_photo: "{n} 💎 / 枚", per_sec: "{n} 💎/秒", cancel: "キャンセル", you_said: "あなた",
   pc_title: "人気のパートナー", pc_sub: "すぐに話せる、個性とストーリーを持ったパートナーたち", cat_all: "すべて", badge_hot: "人気", age_n: "{n}歳", msg_price: "{n} 💎 / 1通", free_chat_hint: "無料クレジットが {n} あります。どのパートナーとも話せます",
   login_title: "おかえりなさい", register_title: "アカウント作成", email: "メールアドレス", password: "パスワード(8文字以上)", display_name: "表示名",

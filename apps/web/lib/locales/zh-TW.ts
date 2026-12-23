@@ -85,7 +85,7 @@ const dict: Dict = {
   nav_companions: "伴侶", nav_wallet: "錢包", nav_me: "我的", nav_login: "登入", nav_register: "註冊", nav_logout: "登出",
   credits: "積分",
   hero_title: "你的 AI 伴侶在等你", hero_sub: "聊天、調情、要照片——隨時隨地,用你的語言。",
-  bonus_hint: "新用戶註冊即送 {n} 積分", start_chat: "開始聊天",
+  bonus_hint: "新用戶免費領 {n} 積分", start_chat: "開始聊天",
   vr_toggle: "語音回覆", vr_each: "每次 {n} 💎", mic_tap: "錄一段語音", mic_stop: "停止並傳送", recording: "正在錄音… {s}秒 / {max}秒", mic_denied: "麥克風被瀏覽器封鎖了。請在瀏覽器設定裡允許使用麥克風,才能傳語音。", voice_cost: "傳語音:辨識 {i} + 聊天 {c} + 語音回覆 {r} 💎", ph_title: "要一張照片", ph_prompt: "可選:想看她/他穿什麼、在哪裡?例如:黃昏的海邊", ph_go: "拍照 · {n} 💎", vd_title: "要一段影片", vd_model: "模型", vd_len: "長度", vd_prompt: "可選:想看什麼動作?例如:揮手然後飛吻", vd_go: "產生影片 · {n} 💎", vd_tier: "你的等級:{tier} · 單次最長 {max} 秒", vd_pending: "正在為你拍影片……通常 1–5 分鐘", vd_failed: "影片沒能產生,積分已退還。", vd_upgrade: "{sec} 秒的影片需要 {tier} 以上會員,儲值即可解鎖更長的影片。", vd_model_max: "這個模型最長 {max} 秒", voice_failed: "(這次沒能產生語音,未扣點)", err_voice_long: "語音太長了(最長 {n} 秒)", per_photo: "{n} 💎 / 張", per_sec: "{n} 💎/秒", cancel: "取消", you_said: "你說",
   pc_title: "大眾情人", pc_sub: "已經準備好陪你聊天,每一位都有自己的個性和故事", cat_all: "全部", badge_hot: "熱門", age_n: "{n} 歲", msg_price: "{n} 💎 / 則", free_chat_hint: "你有 {n} 免費積分,可以和任何角色聊天",
   login_title: "歡迎回來", register_title: "建立帳號",

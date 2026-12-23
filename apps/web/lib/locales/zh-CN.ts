@@ -85,7 +85,7 @@ const dict: Dict = {
   nav_companions: "伴侣", nav_wallet: "钱包", nav_me: "我的", nav_login: "登录", nav_register: "注册", nav_logout: "退出",
   credits: "积分",
   hero_title: "你的 AI 伴侣在等你", hero_sub: "聊天、调情、要照片——随时随地,用你的语言。",
-  bonus_hint: "新用户注册即送 {n} 积分", start_chat: "开始聊天",
+  bonus_hint: "新用户免费领 {n} 积分", start_chat: "开始聊天",
   vr_toggle: "语音回复", vr_each: "每次 {n} 💎", mic_tap: "录一段语音", mic_stop: "停止并发送", recording: "正在录音… {s}秒 / {max}秒", mic_denied: "麦克风被浏览器拦截了。请在浏览器设置里允许使用麦克风,才能发语音。", voice_cost: "发语音:识别 {i} + 聊天 {c} + 语音回复 {r} 💎", ph_title: "要一张照片", ph_prompt: "可选:想看她/他穿什么、在哪里?例如:黄昏的海边", ph_go: "拍照 · {n} 💎", vd_title: "要一段视频", vd_model: "模型", vd_len: "时长", vd_prompt: "可选:想看什么动作?例如:挥手然后飞吻", vd_go: "生成视频 · {n} 💎", vd_tier: "你的等级:{tier} · 单次最长 {max} 秒", vd_pending: "正在为你拍视频……通常 1–5 分钟", vd_failed: "视频没能生成,积分已退还。", vd_upgrade: "{sec} 秒的视频需要 {tier} 及以上会员,充值即可解锁更长的视频。", vd_model_max: "这个模型最长 {max} 秒", voice_failed: "(这次没能生成语音,未扣费)", err_voice_long: "语音太长了(最长 {n} 秒)", per_photo: "{n} 💎 / 张", per_sec: "{n} 💎/秒", cancel: "取消", you_said: "你说",
   pc_title: "大众情人", pc_sub: "已经准备好陪你聊天,每一位都有自己的性格和故事", cat_all: "全部", badge_hot: "热门", age_n: "{n} 岁", msg_price: "{n} 💎 / 条", free_chat_hint: "你有 {n} 免费积分,可以和任意角色聊天",
   login_title: "欢迎回来", register_title: "创建账号",

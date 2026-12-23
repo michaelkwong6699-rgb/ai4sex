@@ -151,7 +151,7 @@ export async function buildApp(core: Core, cfg: ApiConfig) {
   const publicUser = async (u: NonNullable<Awaited<ReturnType<typeof userSession>>>) => ({
     id: u.id, email: u.email, displayName: u.displayName, nickname: u.nickname, nicknameForAi: u.nicknameForAi, locale: u.locale,
     telegramLinked: !!u.telegramId, telegramUsername: u.telegramUsername, source: u.source,
-    needsGate: await core.gate.needsConfirm(u), balance: await core.ledger.balance(u.id),
+    needsGate: await core.gate.needsConfirm(u), needsEmailVerify: core.accounts.needsEmailVerify(u), balance: await core.ledger.balance(u.id),
   });
 
   app.get("/api/health", async () => ({ ok: true }));
@@ -207,25 +207,31 @@ export async function buildApp(core: Core, cfg: ApiConfig) {
   };
   const safeNext = (n: unknown) => (typeof n === "string" && n.startsWith("/") && !n.startsWith("//") ? n.slice(0, 500) : "/");
 
-  // 第一步:填邮箱、密码、确认密码、邀请码(可选)、人机验证 → 发 6 位邮箱验证码
-  app.post("/api/auth/register/start", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (req) => {
+  // 邮箱注册:昵称、邮箱、密码两次、邀请码(可选)、人机验证 → 直接建号登录;邮箱以后再验证
+  app.post("/api/auth/signup", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (req, reply) => {
     const body = z.object({
       email: z.string().max(200), password: z.string().max(200), passwordConfirm: z.string().max(200),
       inviteCode: z.string().max(20).optional().nullable(), nickname: z.string().max(100).optional().nullable(), locale: z.string().optional(),
       captchaToken: z.string().max(4096).optional(),
     }).parse(req.body);
     await needCaptcha(req, body.captchaToken, "register");
-    const r = await core.signup.start({ ...body, refCookie: req.cookies.ref ?? null, country: countryOf(req), ageConfirmed: await ageOk(req), ip: req.ip });
-    return { ...r, demoCode: demoCodeFor(r.email) };
-  });
-
-  // 第二步:填邮箱验证码 → 建号、自动登录(推广关系在这一步生效)
-  app.post("/api/auth/register/verify", { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } }, async (req, reply) => {
-    const body = z.object({ email: z.string().max(200), code: z.string().max(12), nickname: z.string().max(100).optional() }).parse(req.body);
-    const u = await core.signup.verify({ ...body, ip: req.ip, userAgent: req.headers["user-agent"] });
+    const u = await core.signup.email({ ...body, refCookie: req.cookies.ref ?? null, country: countryOf(req), ageConfirmed: await ageOk(req), ip: req.ip, userAgent: req.headers["user-agent"] });
     reply.clearCookie("ref", { path: "/" });
     setSession(reply, u);
     return { user: await publicUser(u) };
+  });
+
+  // 登录后验证邮箱:发 6 位验证码(可以顺便换掉写错的邮箱)→ 填对后发注册赠送,才能充值和提现
+  app.post("/api/me/email/start", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (req) => {
+    const u = await requireUser(req);
+    const body = z.object({ email: z.string().max(200).optional() }).parse(req.body ?? {});
+    const r = await core.emailVerify.start(u.id, { email: body.email, ip: req.ip });
+    return { ...r, demoCode: demoCodeFor(r.email) };
+  });
+  app.post("/api/me/email/verify", { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } }, async (req) => {
+    const u = await requireUser(req);
+    const body = z.object({ code: z.string().max(12) }).parse(req.body);
+    return { user: await publicUser(await core.emailVerify.verify(u.id, body.code)) };
   });
 
   // 忘记密码 第一步:填邮箱 + 人机验证 → 发重设验证码(不管邮箱是否注册,回复都一样)
@@ -243,7 +249,7 @@ export async function buildApp(core: Core, cfg: ApiConfig) {
     return { user: await publicUser(u) };
   });
 
-  // 开发 / 测试专用:不发验证码直接建号(生产环境关闭)
+  // 开发 / 测试专用:直接建一个已验证邮箱的账号(生产环境关闭)
   if (!cfg.production) {
     app.post("/api/auth/register", { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (req, reply) => {
       const body = z.object({ email: z.string(), password: z.string(), displayName: z.string().max(40).optional(), nickname: z.string().max(100).optional(), locale: z.string().optional() }).parse(req.body);
@@ -622,6 +628,7 @@ export async function buildApp(core: Core, cfg: ApiConfig) {
   app.post("/api/coins/withdraw", { config: { rateLimit: { max: 5, timeWindow: "1 minute" } } }, async (req) => {
     const u = await requireUser(req);
     const body = z.object({ network: z.enum(["bep20", "trc20"]), usdCents: z.number().int().positive(), requestId: z.string().min(8).max(64) }).parse(req.body);
+    await core.accounts.requireVerifiedEmail(u.id);
     return { withdrawal: await core.attune.withdrawCoins(u.id, body.network, body.usdCents, `${u.id}:${body.requestId}`) };
   });
 
@@ -708,6 +715,7 @@ export async function buildApp(core: Core, cfg: ApiConfig) {
   app.post("/api/affiliate/address", { config: { rateLimit: { max: 5, timeWindow: "1 minute" } } }, async (req) => {
     const u = await requireUser(req);
     const body = z.object({ network: z.enum(["bep20", "trc20"]), address: z.string().max(64) }).parse(req.body);
+    await core.accounts.requireVerifiedEmail(u.id);
     await core.affiliate.setAddress(u.id, body.network, body.address);
     return { ok: true };
   });
@@ -720,6 +728,7 @@ export async function buildApp(core: Core, cfg: ApiConfig) {
   app.post("/api/affiliate/withdraw", { config: { rateLimit: { max: 5, timeWindow: "1 minute" } } }, async (req) => {
     const u = await requireUser(req);
     const body = z.object({ network: z.enum(["bep20", "trc20"]), cents: z.number().int().positive(), requestId: z.string().min(8).max(64) }).parse(req.body);
+    await core.accounts.requireVerifiedEmail(u.id);
     const w = await core.affiliate.requestWithdraw(u.id, body.network, body.cents, `${u.id}:${body.requestId}`);
     return { withdrawal: w };
   });

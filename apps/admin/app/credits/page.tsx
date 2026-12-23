@@ -12,7 +12,7 @@ const GROUPS: { title: string; rows: Row[] }[] = [
     { label: "积分 / 美元", note: "推广积分奖励折算、佣金转积分、直播开播费、coin 价值都以此为准(积分包的积分数在「积分包」单独设置)", key: "credits", path: ["perUsd"], unit: "credits" },
   ] },
   { title: "免费与赠送积分", rows: [
-    { label: "注册赠送", key: "signup_bonus", path: ["credits"], unit: "credits" },
+    { label: "注册赠送(邮箱验证后发)", key: "signup_bonus", path: ["credits"], unit: "credits" },
     { label: "注册赠送 · 有效期", key: "signup_bonus", path: ["validDays"], unit: "days" },
     { label: "积分包加送部分 · 有效期", note: "每个积分包加送多少在「积分包」里设置", key: "payments", path: ["package_bonus_valid_days"], unit: "days" },
     { label: "被邀请人首充加送", key: "affiliate", path: ["inviteeFirstTopupBonusPct"], unit: "pct" },

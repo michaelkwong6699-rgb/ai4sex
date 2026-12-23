@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { useApp } from "@/lib/app";
 import { api, ApiError } from "@/lib/api";
 import { authErr, authT } from "./authText";
+import { DemoCodeNote } from "./DemoCodeNote";
 
 // ---------- 人机验证:Cloudflare Turnstile;开发环境是一个勾选框 ----------
 declare global {
@@ -77,7 +78,6 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
   const auth = config?.auth;
   const captchaOn = !!auth && (mode === "register" ? auth.captcha.onRegister : auth.captcha.onLogin);
 
-  const [step, setStep] = useState<"form" | "code">("form");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [password2, setPassword2] = useState("");
@@ -85,16 +85,11 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
   const [name, setName] = useState("");
   const [invite, setInvite] = useState("");
   const [fromLink, setFromLink] = useState(false);
-  const [code, setCode] = useState("");
   const [token, setToken] = useState<string | null>(null);
   const [resetKey, setResetKey] = useState(0);
-  const [sentTo, setSentTo] = useState("");
-  const [wait, setWait] = useState(0);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
-  const [renick, setRenick] = useState(false); // 等验证码时昵称被别人抢先:在验证码这一步直接换一个
   const [invited, setInvited] = useState<string | null>(null);
-  const [demoCode, setDemoCode] = useState<string | null>(null);
 
   useEffect(() => {
     setInvited(sessionStorage.getItem("invitee_bonus"));
@@ -104,17 +99,10 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
     if (e) setErr(authErr(locale, e) ?? t("err_generic"));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  useEffect(() => {
-    if (wait <= 0) return;
-    const id = setTimeout(() => setWait((w) => w - 1), 1000);
-    return () => clearTimeout(id);
-  }, [wait]);
 
   const showError = (e: unknown) => {
     const code = e instanceof ApiError ? e.code : "ERROR";
     const d = e instanceof ApiError ? e.data : {};
-    if (code.startsWith("NICKNAME_")) setRenick(true);
-    if (code === "CODE_TOO_SOON" && d?.retryAfter) setWait(d.retryAfter);
     setErr(authErr(locale, code, { n: d?.remaining ?? 0, s: d?.retryAfter ?? 60 }) ?? t("err_generic"));
   };
   const afterLogin = async () => {
@@ -138,26 +126,17 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
     catch (e) { showError(e); used(); } finally { setBusy(false); }
   }
 
-  async function sendCode(e?: React.FormEvent) {
-    e?.preventDefault();
+  async function register(e: React.FormEvent) {
+    e.preventDefault();
     setErr("");
     if (password !== password2) { setErr(authErr(locale, "PASSWORD_MISMATCH")!); return; }
     if (strength(password) === 0) { setErr(authErr(locale, "PASSWORD_WEAK")!); return; }
     if (needToken()) return;
     setBusy(true);
     try {
-      const r = await api<{ email: string; resendInSeconds: number; demoCode?: string }>("/api/auth/register/start", {
-        body: { email, password, passwordConfirm: password2, inviteCode: invite.trim() || undefined, nickname: name, locale, captchaToken: token ?? undefined },
-      });
-      setRenick(false); setSentTo(r.email); setWait(r.resendInSeconds); setStep("code"); setCode(r.demoCode ?? ""); setDemoCode(r.demoCode ?? null);
-    } catch (e) { showError(e); } finally { setBusy(false); used(); }
-  }
-
-  async function verify(e: React.FormEvent) {
-    e.preventDefault();
-    setErr(""); setBusy(true);
-    try { await api("/api/auth/register/verify", { body: { email: sentTo, code: code.trim(), nickname: renick ? name : undefined } }); await afterLogin(); }
-    catch (e) { showError(e); } finally { setBusy(false); }
+      await api("/api/auth/signup", { body: { email, password, passwordConfirm: password2, inviteCode: invite.trim() || undefined, nickname: name, locale, captchaToken: token ?? undefined } });
+      await afterLogin();
+    } catch (e) { showError(e); used(); } finally { setBusy(false); }
   }
 
   const googleHref = `/api/auth/google?next=${encodeURIComponent(next)}`;
@@ -171,33 +150,8 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
     </button>
   );
 
-  // ---------- 第二步:填邮箱验证码 ----------
-  if (mode === "register" && step === "code") return (
-    <form onSubmit={verify} className="card mx-auto mt-6 max-w-sm space-y-3 p-6" data-testid="code-step">
-      <p className="text-xs text-white/50">{at("step", { n: 2 })}</p>
-      <h1 className="text-xl font-semibold">{t("register_title")}</h1>
-      <p className="text-sm text-white/80" data-testid="code-sent">📩 {at("code_sent", { email: sentTo, m: auth?.codeTtlMinutes ?? 10 })}</p>
-      <p className="text-xs text-white/50">{at("code_spam")}</p>
-      {demoCode && <DemoCodeNote code={demoCode} />}
-      <input className="input text-center font-mono text-2xl tracking-[0.5em] placeholder:font-sans placeholder:text-base placeholder:tracking-normal" inputMode="numeric" autoComplete="one-time-code" maxLength={6} required pattern="\d{6}"
-        placeholder={at("code_ph")} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))} data-testid="code" autoFocus />
-      {renick && <input className="input" dir={name ? "auto" : undefined} required minLength={2} maxLength={20} autoComplete="off" placeholder={at("nick_ph")} aria-label={at("nick_label")} value={name} onChange={(e) => setName(e.target.value)} data-testid="display-name" />}
-      {errBox}
-      <button className="btn-primary w-full" disabled={busy || code.length !== 6} data-testid="verify">{at("verify")}</button>
-      {wait <= 0 && human}
-      <div className="flex items-center justify-between text-sm">
-        <button type="button" className="text-white/60 hover:text-white" onClick={() => { setStep("form"); setErr(""); }} data-testid="change-email">← {at("change_email")}</button>
-        <button type="button" className="text-rose-300 disabled:text-white/40" disabled={wait > 0 || busy} onClick={() => sendCode()} data-testid="resend">
-          {wait > 0 ? at("resend_in", { s: wait }) : at("resend")}
-        </button>
-      </div>
-    </form>
-  );
-
-  // ---------- 登录 / 注册第一步 ----------
   return (
-    <form onSubmit={mode === "login" ? login : sendCode} className="card mx-auto mt-6 max-w-sm space-y-3 p-6">
-      {mode === "register" && auth?.email !== false && <p className="text-xs text-white/50">{at("step", { n: 1 })}</p>}
+    <form onSubmit={mode === "login" ? login : register} className="card mx-auto mt-6 max-w-sm space-y-3 p-6">
       <h1 className="mb-2 text-xl font-semibold">{mode === "login" ? t("login_title") : t("register_title")}</h1>
       {mode === "register" && invited && Number(invited) > 0 && <p className="rounded-lg bg-rose-500/15 p-2 text-sm text-rose-200" data-testid="invited">🎁 {t("aff_invited_bonus", { n: invited })}</p>}
 
@@ -239,8 +193,9 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
         {human}
         {errBox}
         <button className="btn-primary w-full" disabled={busy || (mode === "register" && mismatch)} data-testid="submit">
-          {mode === "login" ? t("submit_login") : at("send_code")}
+          {mode === "login" ? t("submit_login") : t("submit_register")}
         </button>
+        {mode === "register" && <p className="text-center text-xs text-white/50">{at("signup_note")}</p>}
       </>}
       {auth?.email === false && errBox}
 
@@ -339,14 +294,5 @@ export function ResetForm() {
         <button type="button" className="text-rose-300 disabled:text-white/40" disabled={wait > 0 || busy} onClick={() => send()} data-testid="resend">{wait > 0 ? at("resend_in", { s: wait }) : at("resend")}</button>
       </div>
     </form>
-  );
-}
-
-/** 演示站:验证码不发邮件,直接显示在这里(只有服务器开了演示模式才会出现) */
-function DemoCodeNote({ code }: { code: string }) {
-  return (
-    <p className="rounded-lg bg-amber-500/15 p-2 text-sm text-amber-200" data-testid="demo-code">
-      演示站 Demo:验证码 <span className="font-mono font-semibold">{code}</span>(已自动填入 / filled in for you)
-    </p>
   );
 }

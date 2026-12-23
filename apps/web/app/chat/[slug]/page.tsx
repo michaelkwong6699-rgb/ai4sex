@@ -3,6 +3,7 @@ import Link from "next/link";
 import { use, useEffect, useRef, useState } from "react";
 import { memLeft, memT, type Intimacy, type Memory } from "@/components/memoryText";
 import { useApp } from "@/lib/app";
+import { authT } from "@/components/authText";
 import { api, ApiError, rid } from "@/lib/api";
 
 interface Msg {
@@ -23,7 +24,7 @@ type Panel = null | "photo" | "video";
 
 export default function ChatPage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = use(params);
-  const { t, me, setBalance, locale } = useApp();
+  const { t, me, setBalance, locale, config } = useApp();
   const [char, setChar] = useState<Char | null>(null);
   const [memory, setMemory] = useState<Memory | null>(null);
   const [justReset, setJustReset] = useState(false);
@@ -34,7 +35,7 @@ export default function ChatPage({ params }: { params: Promise<{ slug: string }>
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [panel, setPanel] = useState<Panel>(null);
-  const [notice, setNotice] = useState<{ kind: "credits" | "error"; text: string } | null>(null);
+  const [notice, setNotice] = useState<{ kind: "credits" | "error" | "verify"; text: string } | null>(null);
   const [photoModel, setPhotoModel] = useState("");
   const [videoModel, setVideoModel] = useState("");
   const [seconds, setSeconds] = useState(5);
@@ -97,7 +98,9 @@ export default function ChatPage({ params }: { params: Promise<{ slug: string }>
   function onError(e: unknown) {
     const code = e instanceof ApiError ? e.code : "";
     const data = e instanceof ApiError ? e.data : {};
-    if (code === "INSUFFICIENT_CREDITS") setNotice({ kind: "credits", text: t("no_credits") });
+    const bonus = config?.signupBonus.credits ?? 0;
+    if (code === "INSUFFICIENT_CREDITS" && me?.needsEmailVerify && bonus > 0) setNotice({ kind: "verify", text: authT(locale, "verify_bonus", { n: bonus }) }); // 新用户还没领注册积分:先领,不用急着充值
+    else if (code === "INSUFFICIENT_CREDITS") setNotice({ kind: "credits", text: t("no_credits") });
     else if (code === "CONTENT_BLOCKED") setNotice({ kind: "error", text: t("err_blocked") });
     else if (code.startsWith("UPSTREAM")) setNotice({ kind: "error", text: t("err_refunded") });
     else if (code === "DURATION_LOCKED") setNotice({ kind: "credits", text: t("vd_upgrade", { sec: seconds, tier: data?.next?.label ?? "" }) });
@@ -240,9 +243,10 @@ export default function ChatPage({ params }: { params: Promise<{ slug: string }>
         {busy && <div className="text-sm text-white/40">{char?.name} {t("thinking")}</div>}
       </div>
       {notice && (
-        <div className={`mt-2 flex items-center justify-between gap-2 rounded-xl px-4 py-2 text-sm ${notice.kind === "credits" ? "bg-amber-500/15 text-amber-200" : "bg-rose-500/15 text-rose-200"}`} data-testid="notice">
+        <div className={`mt-2 flex items-center justify-between gap-2 rounded-xl px-4 py-2 text-sm ${notice.kind !== "error" ? "bg-amber-500/15 text-amber-200" : "bg-rose-500/15 text-rose-200"}`} data-testid="notice">
           <span>{notice.text}</span>
           {notice.kind === "credits" && <Link href="/wallet" className="btn-primary shrink-0 !py-1 text-sm">{t("topup_now")}</Link>}
+          {notice.kind === "verify" && <Link href="/me" className="btn-primary shrink-0 !py-1 text-sm">{authT(locale, "verify_title")}</Link>}
         </div>
       )}
 

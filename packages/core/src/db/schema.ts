@@ -545,9 +545,9 @@ export const attuneRenders = pgTable("attune_renders", {
 export const emailCodes = pgTable("email_codes", {
   id: uuid("id").primaryKey().defaultRandom(),
   email: text("email").notNull(),
-  purpose: text("purpose").notNull(), // register
+  purpose: text("purpose").notNull(), // verify(登录后验证邮箱)| reset(重设密码);老数据里还有 register
   codeHash: text("code_hash").notNull(),
-  payload: jsonb("payload").$type<Record<string, unknown>>().notNull().default({}), // 注册资料(密码哈希、邀请码、语言、国家)
+  payload: jsonb("payload").$type<Record<string, unknown>>().notNull().default({}), // { userId }
   attempts: integer("attempts").notNull().default(0),
   ipHash: text("ip_hash"),
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),

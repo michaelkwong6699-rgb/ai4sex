@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useApp } from "@/lib/app";
 import { api } from "@/lib/api";
 import { NicknameForm } from "@/components/NicknameForm";
+import { VerifyEmail } from "@/components/VerifyEmail";
 
 export default function Me() {
   const { t, me, refresh } = useApp();
@@ -21,6 +22,7 @@ export default function Me() {
   return (
     <div className="mx-auto max-w-lg space-y-6">
       <h1 className="text-2xl font-bold">{t("me_title")}</h1>
+      <VerifyEmail />
       <div className="card space-y-3 p-5">
         <div className="text-sm text-white/60">{me.email}</div>
         <NicknameForm />
@@ -37,7 +39,7 @@ export default function Me() {
             <p className="text-sm text-white/60">{t("link_tg_desc")}</p>
             {code ? (
               <p className="font-mono text-lg">/link {code.code}{code.bot && <> → <a className="text-rose-300 underline" href={`https://t.me/${code.bot}`} target="_blank">@{code.bot}</a></>}</p>
-            ) : <button className="btn-ghost" onClick={async () => setCode(await api("/api/me/link-code", { body: {} }))}>{t("link_get")}</button>}
+            ) : <button className="btn-ghost" disabled={me.needsEmailVerify} onClick={async () => setCode(await api("/api/me/link-code", { body: {} }))}>{t("link_get")}</button>}
           </>
         )}
       </div>

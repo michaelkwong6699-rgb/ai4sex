@@ -9,10 +9,11 @@ const en: T = {
   pw_mismatch: "The two passwords don't match", pw_weak: "Weak", pw_ok: "OK", pw_strong: "Strong", show: "Show", hide: "Hide",
   invite: "Invite code (optional)", invite_from_link: "Your friend's invite code was filled in from the link",
   send_code: "Send verification code", code_sent: "We sent a 6-digit code to {email}. It's valid for {m} minutes.",
-  code_spam: "Can't find it? Check your spam folder.", code_ph: "6-digit code", verify: "Verify & create account",
+  code_spam: "Can't find it? Check your spam folder.", code_ph: "6-digit code",
   resend: "Resend code", resend_in: "Resend in {s}s", change_email: "Change email",
   captcha_dev: "I'm human (dev mode)", captcha_missing: "Human verification isn't set up yet. Please try again later or contact support.",
-  captcha_hint: "Please complete the human check", step: "Step {n} of 2",
+  captcha_hint: "Please complete the human check",
+  verify_title: "Verify your email", verify_bonus: "Verify your email to get {n} free credits", verify_need: "You need a verified email to top up, withdraw or link Telegram.", verify_submit: "Verify", verify_done: "Email verified.", verify_done_bonus: "Email verified. {n} free credits added.", signup_note: "Start right away. You can verify your email later.",
 };
 
 const zhCN: T = {
@@ -23,10 +24,11 @@ const zhCN: T = {
   pw_mismatch: "两次输入的密码不一致", pw_weak: "弱", pw_ok: "中", pw_strong: "强", show: "显示", hide: "隐藏",
   invite: "邀请码(选填)", invite_from_link: "已从好友的推广链接自动填入邀请码",
   send_code: "发送邮箱验证码", code_sent: "6 位验证码已发送到 {email},{m} 分钟内有效。",
-  code_spam: "没收到?请看看垃圾邮件文件夹。", code_ph: "6 位验证码", verify: "验证并完成注册",
+  code_spam: "没收到?请看看垃圾邮件文件夹。", code_ph: "6 位验证码",
   resend: "重新发送", resend_in: "{s} 秒后可重发", change_email: "修改邮箱",
   captcha_dev: "我是真人(开发模式)", captcha_missing: "人机验证还没有配置好,请稍后再试或联系客服。",
-  captcha_hint: "请先完成人机验证", step: "第 {n} 步 / 共 2 步",
+  captcha_hint: "请先完成人机验证",
+  verify_title: "验证邮箱", verify_bonus: "验证邮箱,免费领 {n} 积分", verify_need: "充值、提现和绑定 Telegram 前,需要先验证邮箱。", verify_submit: "验证", verify_done: "邮箱已验证。", verify_done_bonus: "邮箱已验证,{n} 积分已到账。", signup_note: "注册后马上能用,邮箱可以以后再验证。",
 };
 
 const zhTW: T = {
@@ -37,10 +39,11 @@ const zhTW: T = {
   pw_mismatch: "兩次輸入的密碼不一致", pw_weak: "弱", pw_ok: "中", pw_strong: "強", show: "顯示", hide: "隱藏",
   invite: "邀請碼(選填)", invite_from_link: "已從好友的推廣連結自動填入邀請碼",
   send_code: "發送信箱驗證碼", code_sent: "6 位驗證碼已寄到 {email},{m} 分鐘內有效。",
-  code_spam: "沒收到?請看看垃圾郵件資料夾。", code_ph: "6 位驗證碼", verify: "驗證並完成註冊",
+  code_spam: "沒收到?請看看垃圾郵件資料夾。", code_ph: "6 位驗證碼",
   resend: "重新發送", resend_in: "{s} 秒後可重發", change_email: "修改信箱",
   captcha_dev: "我是真人(開發模式)", captcha_missing: "人機驗證尚未設定,請稍後再試或聯絡客服。",
-  captcha_hint: "請先完成人機驗證", step: "第 {n} 步 / 共 2 步",
+  captcha_hint: "請先完成人機驗證",
+  verify_title: "驗證信箱", verify_bonus: "驗證信箱,免費領 {n} 積分", verify_need: "儲值、提現和綁定 Telegram 前,需要先驗證信箱。", verify_submit: "驗證", verify_done: "信箱已驗證。", verify_done_bonus: "信箱已驗證,{n} 積分已入帳。", signup_note: "註冊後馬上能用,信箱可以以後再驗證。",
 };
 
 const es: T = {
@@ -51,10 +54,11 @@ const es: T = {
   pw_mismatch: "Las contraseñas no coinciden", pw_weak: "Débil", pw_ok: "Aceptable", pw_strong: "Fuerte", show: "Mostrar", hide: "Ocultar",
   invite: "Código de invitación (opcional)", invite_from_link: "El código de tu amigo se completó desde el enlace",
   send_code: "Enviar código de verificación", code_sent: "Enviamos un código de 6 dígitos a {email}. Vale {m} minutos.",
-  code_spam: "¿No lo ves? Revisa la carpeta de spam.", code_ph: "Código de 6 dígitos", verify: "Verificar y crear cuenta",
+  code_spam: "¿No lo ves? Revisa la carpeta de spam.", code_ph: "Código de 6 dígitos",
   resend: "Reenviar código", resend_in: "Reenviar en {s}s", change_email: "Cambiar correo",
   captcha_dev: "Soy humano (modo desarrollo)", captcha_missing: "La verificación humana aún no está configurada. Inténtalo más tarde o contacta con soporte.",
-  captcha_hint: "Completa la verificación humana", step: "Paso {n} de 2",
+  captcha_hint: "Completa la verificación humana",
+  verify_title: "Verifica tu correo", verify_bonus: "Verifica tu correo y recibe {n} créditos gratis", verify_need: "Para recargar, retirar o vincular Telegram necesitas un correo verificado.", verify_submit: "Verificar", verify_done: "Correo verificado.", verify_done_bonus: "Correo verificado. Has recibido {n} créditos gratis.", signup_note: "Empieza ya. Puedes verificar tu correo más tarde.",
 };
 
 const ja: T = {
@@ -65,10 +69,11 @@ const ja: T = {
   pw_mismatch: "パスワードが一致しません", pw_weak: "弱い", pw_ok: "普通", pw_strong: "強い", show: "表示", hide: "隠す",
   invite: "招待コード(任意)", invite_from_link: "友だちの招待リンクからコードを入力しました",
   send_code: "認証コードを送信", code_sent: "{email} に 6 桁のコードを送りました。{m} 分間有効です。",
-  code_spam: "届かない場合は迷惑メールフォルダをご確認ください。", code_ph: "6 桁のコード", verify: "認証して登録",
+  code_spam: "届かない場合は迷惑メールフォルダをご確認ください。", code_ph: "6 桁のコード",
   resend: "再送信", resend_in: "{s} 秒後に再送信できます", change_email: "メールアドレスを変更",
   captcha_dev: "私は人間です(開発モード)", captcha_missing: "人間確認がまだ設定されていません。後でもう一度お試しいただくか、サポートへご連絡ください。",
-  captcha_hint: "人間確認を完了してください", step: "ステップ {n} / 2",
+  captcha_hint: "人間確認を完了してください",
+  verify_title: "メールアドレスの確認", verify_bonus: "メールアドレスを確認すると {n} クレジットもらえます", verify_need: "チャージ、出金、Telegram 連携にはメールアドレスの確認が必要です。", verify_submit: "確認する", verify_done: "メールアドレスを確認しました。", verify_done_bonus: "メールアドレスを確認しました。{n} クレジットを追加しました。", signup_note: "すぐに始められます。メールの確認は後でかまいません。",
 };
 
 const ko: T = {
@@ -79,10 +84,11 @@ const ko: T = {
   pw_mismatch: "비밀번호가 일치하지 않습니다", pw_weak: "약함", pw_ok: "보통", pw_strong: "강함", show: "보기", hide: "숨기기",
   invite: "초대 코드(선택)", invite_from_link: "친구의 초대 링크에서 코드가 자동 입력되었습니다",
   send_code: "인증 코드 보내기", code_sent: "{email}(으)로 6자리 코드를 보냈습니다. {m}분 동안 유효합니다.",
-  code_spam: "메일이 없나요? 스팸함을 확인해 주세요.", code_ph: "6자리 코드", verify: "인증하고 가입하기",
+  code_spam: "메일이 없나요? 스팸함을 확인해 주세요.", code_ph: "6자리 코드",
   resend: "다시 보내기", resend_in: "{s}초 후 다시 보내기", change_email: "이메일 변경",
   captcha_dev: "사람입니다(개발 모드)", captcha_missing: "사람 확인이 아직 설정되지 않았습니다. 잠시 후 다시 시도하거나 고객센터에 문의하세요.",
-  captcha_hint: "사람 확인을 완료해 주세요", step: "{n}/2단계",
+  captcha_hint: "사람 확인을 완료해 주세요",
+  verify_title: "이메일 인증", verify_bonus: "이메일을 인증하면 {n} 크레딧을 드려요", verify_need: "충전, 출금, Telegram 연결을 하려면 이메일 인증이 필요해요.", verify_submit: "인증하기", verify_done: "이메일이 인증되었어요.", verify_done_bonus: "이메일이 인증되었어요. {n} 크레딧이 추가되었어요.", signup_note: "바로 시작할 수 있어요. 이메일 인증은 나중에 해도 돼요.",
 };
 
 const ar: T = {
@@ -93,10 +99,11 @@ const ar: T = {
   pw_mismatch: "كلمتا المرور غير متطابقتين", pw_weak: "ضعيفة", pw_ok: "مقبولة", pw_strong: "قوية", show: "إظهار", hide: "إخفاء",
   invite: "رمز الدعوة (اختياري)", invite_from_link: "تمت تعبئة رمز صديقك من الرابط",
   send_code: "إرسال رمز التحقق", code_sent: "أرسلنا رمزًا من 6 أرقام إلى {email}. صالح لمدة {m} دقيقة.",
-  code_spam: "لم يصلك؟ تحقق من مجلد الرسائل غير المرغوب فيها.", code_ph: "رمز من 6 أرقام", verify: "تحقق وأنشئ الحساب",
+  code_spam: "لم يصلك؟ تحقق من مجلد الرسائل غير المرغوب فيها.", code_ph: "رمز من 6 أرقام",
   resend: "إعادة الإرسال", resend_in: "إعادة الإرسال بعد {s} ث", change_email: "تغيير البريد",
   captcha_dev: "أنا إنسان (وضع التطوير)", captcha_missing: "لم يتم إعداد التحقق البشري بعد. حاول لاحقًا أو تواصل مع الدعم.",
-  captcha_hint: "يرجى إكمال التحقق البشري", step: "الخطوة {n} من 2",
+  captcha_hint: "يرجى إكمال التحقق البشري",
+  verify_title: "تأكيد البريد الإلكتروني", verify_bonus: "أكّد بريدك واحصل على {n} رصيد مجاني", verify_need: "يلزم تأكيد البريد قبل الشحن أو السحب أو ربط Telegram.", verify_submit: "تأكيد", verify_done: "تم تأكيد البريد.", verify_done_bonus: "تم تأكيد البريد وأُضيف {n} رصيد مجاني.", signup_note: "ابدأ الآن، ويمكنك تأكيد بريدك لاحقًا.",
 };
 
 const hi: T = {
@@ -107,10 +114,11 @@ const hi: T = {
   pw_mismatch: "दोनों पासवर्ड मेल नहीं खाते", pw_weak: "कमज़ोर", pw_ok: "ठीक", pw_strong: "मज़बूत", show: "दिखाएँ", hide: "छिपाएँ",
   invite: "आमंत्रण कोड (वैकल्पिक)", invite_from_link: "आपके दोस्त का कोड लिंक से भर दिया गया है",
   send_code: "सत्यापन कोड भेजें", code_sent: "हमने {email} पर 6 अंकों का कोड भेजा है। यह {m} मिनट तक मान्य है।",
-  code_spam: "नहीं मिला? स्पैम फ़ोल्डर देखें।", code_ph: "6 अंकों का कोड", verify: "सत्यापित करें और खाता बनाएँ",
+  code_spam: "नहीं मिला? स्पैम फ़ोल्डर देखें।", code_ph: "6 अंकों का कोड",
   resend: "कोड फिर भेजें", resend_in: "{s} सेकंड में फिर भेजें", change_email: "ईमेल बदलें",
   captcha_dev: "मैं इंसान हूँ (डेव मोड)", captcha_missing: "मानव सत्यापन अभी सेट नहीं है। बाद में कोशिश करें या सहायता से संपर्क करें।",
-  captcha_hint: "कृपया मानव सत्यापन पूरा करें", step: "चरण {n} / 2",
+  captcha_hint: "कृपया मानव सत्यापन पूरा करें",
+  verify_title: "ईमेल सत्यापित करें", verify_bonus: "ईमेल सत्यापित करें और {n} मुफ़्त क्रेडिट पाएँ", verify_need: "टॉप-अप, निकासी या Telegram जोड़ने के लिए सत्यापित ईमेल ज़रूरी है।", verify_submit: "सत्यापित करें", verify_done: "ईमेल सत्यापित हो गया।", verify_done_bonus: "ईमेल सत्यापित हो गया। {n} मुफ़्त क्रेडिट जुड़ गए।", signup_note: "तुरंत शुरू करें। ईमेल बाद में सत्यापित कर सकते हैं।",
 };
 
 export const AUTH_TEXT: Record<string, T> = { en, "zh-CN": zhCN, "zh-TW": zhTW, es, ja, ko, ar, hi };
@@ -118,6 +126,7 @@ export const AUTH_TEXT: Record<string, T> = { en, "zh-CN": zhCN, "zh-TW": zhTW, 
 // 错误提示
 const E: Record<string, T> = {
   en: {
+    EMAIL_NOT_VERIFIED: "Please verify your email first.",
     NICKNAME_REQUIRED: "Please choose a nickname first.", NICKNAME_INVALID: "Nicknames need 2–20 characters with at least one letter or number, and no @.", NICKNAME_TAKEN: "This nickname is already taken. Please try another.",
     INVALID_LOGIN: "Wrong email or password.", EMAIL_TAKEN: "This email is already registered. Please log in.",
     INVALID_EMAIL: "Please enter a valid email.", PASSWORD_WEAK: "Password needs at least 8 characters, including letters and numbers.",
@@ -135,6 +144,7 @@ const E: Record<string, T> = {
     RATE_LIMITED: "Too many attempts. Please wait a minute.",
   },
   "zh-CN": {
+    EMAIL_NOT_VERIFIED: "请先验证邮箱。",
     NICKNAME_REQUIRED: "请先设置昵称。", NICKNAME_INVALID: "昵称要 2–20 个字,至少有一个文字或数字,不能带 @。", NICKNAME_TAKEN: "这个昵称已经有人用了,请换一个。",
     INVALID_LOGIN: "邮箱或密码错误。", EMAIL_TAKEN: "该邮箱已注册,请直接登录。",
     INVALID_EMAIL: "请输入有效的邮箱。", PASSWORD_WEAK: "密码至少 8 位,并且要同时包含字母和数字。",
@@ -152,6 +162,7 @@ const E: Record<string, T> = {
     RATE_LIMITED: "操作太频繁,请一分钟后再试。",
   },
   "zh-TW": {
+    EMAIL_NOT_VERIFIED: "請先驗證信箱。",
     NICKNAME_REQUIRED: "請先設定暱稱。", NICKNAME_INVALID: "暱稱要 2–20 個字,至少有一個文字或數字,不能包含 @。", NICKNAME_TAKEN: "這個暱稱已經有人使用,請換一個。",
     INVALID_LOGIN: "電子郵件或密碼錯誤。", EMAIL_TAKEN: "此信箱已註冊,請直接登入。",
     INVALID_EMAIL: "請輸入有效的電子郵件。", PASSWORD_WEAK: "密碼至少 8 位,並且要同時包含字母和數字。",
@@ -169,6 +180,7 @@ const E: Record<string, T> = {
     RATE_LIMITED: "操作太頻繁,請一分鐘後再試。",
   },
   es: {
+    EMAIL_NOT_VERIFIED: "Primero verifica tu correo.",
     NICKNAME_REQUIRED: "Primero elige un apodo.", NICKNAME_INVALID: "El apodo debe tener de 2 a 20 caracteres, con al menos una letra o un número y sin @.", NICKNAME_TAKEN: "Ese apodo ya está en uso. Prueba con otro.",
     INVALID_LOGIN: "Correo o contraseña incorrectos.", EMAIL_TAKEN: "Este correo ya está registrado. Inicia sesión.",
     INVALID_EMAIL: "Introduce un correo válido.", PASSWORD_WEAK: "La contraseña necesita 8+ caracteres con letras y números.",
@@ -184,6 +196,7 @@ const E: Record<string, T> = {
     RATE_LIMITED: "Demasiados intentos. Espera un minuto.",
   },
   ja: {
+    EMAIL_NOT_VERIFIED: "先にメールアドレスを確認してください。", TOO_MANY_CODES: "コードの請求回数が多すぎます。1 時間後にお試しください。", MAIL_FAILED: "メールを送信できませんでした。後でもう一度お試しください。",
     NICKNAME_REQUIRED: "先にニックネームを設定してください。", NICKNAME_INVALID: "ニックネームは2〜20文字で、文字か数字を1つ以上含めてください。@ は使えません。", NICKNAME_TAKEN: "このニックネームはすでに使われています。別の名前にしてください。",
     INVALID_LOGIN: "メールアドレスまたはパスワードが違います。", EMAIL_TAKEN: "このメールアドレスは登録済みです。ログインしてください。",
     INVALID_EMAIL: "有効なメールアドレスを入力してください。", PASSWORD_WEAK: "パスワードは 8 文字以上で、英字と数字を含めてください。",
@@ -196,6 +209,7 @@ const E: Record<string, T> = {
     AGE_GATE_REQUIRED: "まず 18 歳以上であることを確認してください。", RATE_LIMITED: "操作が多すぎます。1 分後にお試しください。",
   },
   ko: {
+    EMAIL_NOT_VERIFIED: "먼저 이메일을 인증해 주세요.", TOO_MANY_CODES: "코드를 너무 많이 요청했습니다. 1시간 후 다시 시도하세요.", MAIL_FAILED: "이메일을 보내지 못했습니다. 나중에 다시 시도해 주세요.",
     NICKNAME_REQUIRED: "먼저 닉네임을 설정해 주세요.", NICKNAME_INVALID: "닉네임은 2~20자이며 글자나 숫자가 하나 이상 있어야 하고 @는 쓸 수 없어요.", NICKNAME_TAKEN: "이미 사용 중인 닉네임이에요. 다른 닉네임을 입력해 주세요.",
     INVALID_LOGIN: "이메일 또는 비밀번호가 올바르지 않습니다.", EMAIL_TAKEN: "이미 가입된 이메일입니다. 로그인해 주세요.",
     INVALID_EMAIL: "올바른 이메일을 입력하세요.", PASSWORD_WEAK: "비밀번호는 8자 이상, 영문과 숫자를 포함해야 합니다.",
@@ -208,6 +222,7 @@ const E: Record<string, T> = {
     AGE_GATE_REQUIRED: "먼저 만 18세 이상임을 확인해 주세요.", RATE_LIMITED: "시도가 너무 많습니다. 1분 후 다시 시도하세요.",
   },
   ar: {
+    EMAIL_NOT_VERIFIED: "يرجى تأكيد بريدك أولًا.", TOO_MANY_CODES: "طلبت رموزًا كثيرة. حاول بعد ساعة.", MAIL_FAILED: "تعذّر إرسال البريد. حاول لاحقًا.",
     NICKNAME_REQUIRED: "اختر اسمًا مستعارًا أولًا.", NICKNAME_INVALID: "الاسم المستعار من 2 إلى 20 حرفًا، وفيه حرف أو رقم واحد على الأقل، ومن دون @.", NICKNAME_TAKEN: "هذا الاسم المستعار مستخدم بالفعل. جرّب اسمًا آخر.",
     INVALID_LOGIN: "البريد أو كلمة المرور غير صحيحة.", EMAIL_TAKEN: "هذا البريد مسجّل بالفعل. يرجى تسجيل الدخول.",
     INVALID_EMAIL: "أدخل بريدًا إلكترونيًا صالحًا.", PASSWORD_WEAK: "كلمة المرور 8 أحرف على الأقل وتتضمن حروفًا وأرقامًا.",
@@ -220,6 +235,7 @@ const E: Record<string, T> = {
     AGE_GATE_REQUIRED: "يرجى تأكيد أن عمرك 18+ أولًا.", RATE_LIMITED: "محاولات كثيرة. انتظر دقيقة.",
   },
   hi: {
+    EMAIL_NOT_VERIFIED: "पहले अपना ईमेल सत्यापित करें।", TOO_MANY_CODES: "बहुत सारे कोड मँगाए गए। एक घंटे बाद कोशिश करें।", MAIL_FAILED: "ईमेल नहीं भेजा जा सका। बाद में कोशिश करें।",
     NICKNAME_REQUIRED: "पहले एक उपनाम चुनें।", NICKNAME_INVALID: "उपनाम 2–20 अक्षर का हो, उसमें कम से कम एक अक्षर या अंक हो और @ न हो।", NICKNAME_TAKEN: "यह उपनाम पहले से लिया जा चुका है। कोई दूसरा चुनें।",
     INVALID_LOGIN: "ईमेल या पासवर्ड गलत है।", EMAIL_TAKEN: "यह ईमेल पहले से पंजीकृत है। कृपया लॉग इन करें।",
     INVALID_EMAIL: "कृपया सही ईमेल डालें।", PASSWORD_WEAK: "पासवर्ड कम से कम 8 अक्षर का हो और उसमें अक्षर व अंक दोनों हों।",

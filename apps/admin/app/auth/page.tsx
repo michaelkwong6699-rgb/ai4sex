@@ -46,13 +46,13 @@ export default function AuthSettings() {
       <div className="panel space-y-3 p-4">
         <h2 className="font-semibold">注册登录方式</h2>
         <label className="flex items-center gap-2"><input type="checkbox" checked={v.googleEnabled} onChange={(e) => set({ googleEnabled: e.target.checked })} data-testid="auth-google" /> 允许 Google 注册 / 登录(推荐:不用设密码、不用收验证码,转化率最高)</label>
-        <label className="flex items-center gap-2"><input type="checkbox" checked={v.emailEnabled} onChange={(e) => set({ emailEnabled: e.target.checked })} data-testid="auth-email" /> 允许邮箱注册 / 登录(安全密码 + 二次确认密码 + 邮箱验证码激活)</label>
+        <label className="flex items-center gap-2"><input type="checkbox" checked={v.emailEnabled} onChange={(e) => set({ emailEnabled: e.target.checked })} data-testid="auth-email" /> 允许邮箱注册 / 登录(填完资料直接进站;充值、提现、绑定 Telegram 前必须先验证邮箱,注册赠送也在验证后才发)</label>
         <p className="text-xs text-gray-500">两种至少保留一种。关掉邮箱后,已用邮箱注册的老用户也只能用同一邮箱的 Google 账号登录。</p>
       </div>
 
       <div className="panel space-y-3 p-4">
         <h2 className="font-semibold">人机验证</h2>
-        <label className="flex items-center gap-2"><input type="checkbox" checked={v.captchaOnRegister} onChange={(e) => set({ captchaOnRegister: e.target.checked })} data-testid="auth-captcha-register" /> 邮箱注册时需要人机验证(发验证码前)</label>
+        <label className="flex items-center gap-2"><input type="checkbox" checked={v.captchaOnRegister} onChange={(e) => set({ captchaOnRegister: e.target.checked })} data-testid="auth-captcha-register" /> 邮箱注册时需要人机验证</label>
         <label className="flex items-center gap-2"><input type="checkbox" checked={v.captchaOnLogin} onChange={(e) => set({ captchaOnLogin: e.target.checked })} data-testid="auth-captcha-login" /> 邮箱登录时需要人机验证</label>
         <label className="flex items-center gap-2"><input type="checkbox" checked={v.captchaOnReset} onChange={(e) => set({ captchaOnReset: e.target.checked })} data-testid="auth-captcha-reset" /> 忘记密码(发重设验证码)时需要人机验证</label>
         <p className="text-xs text-gray-500">Google 登录由 Google 自己做风控,不需要再验证。</p>

@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useApp } from "@/lib/app";
+import { VerifyEmail } from "@/components/VerifyEmail";
 import { api, ApiError, rid } from "@/lib/api";
 import { LANG_LABELS, LOCALES, type DictKey } from "@/lib/dict";
 import { AttuneWorkspace, useEmbed } from "@/components/AttuneEmbed";
@@ -211,6 +212,7 @@ export default function Studio() {
       )}
       </>)}
 
+      <VerifyEmail />
       <div className="card space-y-3 p-4">
         <h2 className="font-semibold">🪙 {t("st_coins")}</h2>
         <div className="grid grid-cols-2 gap-3 text-sm">
@@ -220,7 +222,7 @@ export default function Studio() {
         <div className="flex gap-2">
           <select className="input max-w-28" value={wd.network} onChange={(e) => setWd({ ...wd, network: e.target.value })}><option value="bep20">BEP20</option><option value="trc20">TRC20</option></select>
           <input className="input" placeholder={t("st_amount_usd")} value={wd.amount} onChange={(e) => setWd({ ...wd, amount: e.target.value })} inputMode="decimal" />
-          <button className="btn-primary shrink-0" disabled={!amountCents} onClick={async () => {
+          <button className="btn-primary shrink-0" disabled={!amountCents || me.needsEmailVerify} onClick={async () => {
             setMsg(null);
             try { await api("/api/coins/withdraw", { body: { network: wd.network, usdCents: amountCents, requestId: rid() } }); setWd({ ...wd, amount: "" }); ok(t("aff_done")); load(); } catch (e) { err(e); }
           }}>{t("st_withdraw")}</button>
@@ -230,7 +232,7 @@ export default function Studio() {
           <div key={n} className="flex gap-2 text-sm">
             <span className="w-14 shrink-0 pt-2.5 text-white/60">{n.toUpperCase()}</span>
             <input className="input font-mono text-xs" value={addr[n]} placeholder={n === "bep20" ? "0x…" : "T…"} onChange={(e) => setAddr({ ...addr, [n]: e.target.value })} />
-            <button className="btn-ghost shrink-0 text-xs" onClick={async () => { try { await api("/api/affiliate/address", { body: { network: n, address: addr[n] } }); ok(t("saved")); load(); } catch (e) { err(e); } }}>{t("aff_save_address")}</button>
+            <button className="btn-ghost shrink-0 text-xs" disabled={me.needsEmailVerify} onClick={async () => { try { await api("/api/affiliate/address", { body: { network: n, address: addr[n] } }); ok(t("saved")); load(); } catch (e) { err(e); } }}>{t("aff_save_address")}</button>
           </div>
         ))}
         <p className="text-xs text-white/40">{t("st_address_hint")}</p>

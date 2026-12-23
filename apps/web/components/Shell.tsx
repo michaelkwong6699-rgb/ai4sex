@@ -6,6 +6,10 @@ import { useApp, gateOk } from "@/lib/app";
 import { api } from "@/lib/api";
 import { LANG_LABELS, LOCALES, type Locale } from "@/lib/dict";
 import { Gate } from "./Gate";
+import { authT } from "./authText";
+
+/** 这些页面里已经有验证邮箱卡片,顶部不再重复提醒 */
+const HAS_VERIFY_CARD = ["/me", "/wallet", "/affiliate", "/studio"];
 
 interface Notice { id: string; type: string; title: string; body: string; requireAck: boolean; acked: boolean }
 
@@ -63,6 +67,11 @@ export function Shell({ children }: { children: React.ReactNode }) {
           <b>{b.title}</b>{b.body ? ` — ${b.body}` : ""}
         </div>
       ))}
+      {me?.needsEmailVerify && !HAS_VERIFY_CARD.includes(path) && (
+        <Link href="/me" className="block bg-amber-500/20 px-4 py-2 text-center text-sm text-amber-100 hover:bg-amber-500/30" data-testid="verify-banner">
+          📩 <span className="underline">{config && config.signupBonus.credits > 0 ? authT(locale, "verify_bonus", { n: config.signupBonus.credits }) : authT(locale, "verify_title")}</span>
+        </Link>
+      )}
       <header className="sticky top-0 z-20 border-b border-white/10 bg-[#0d0a12]/90 backdrop-blur">
         <div className="mx-auto flex max-w-6xl items-center gap-2 px-3 py-3 sm:gap-3 sm:px-4">
           <Link href="/" className="flex shrink-0 items-center gap-1.5" aria-label="Ai4Sex" data-testid="brand-logo">

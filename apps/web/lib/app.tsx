@@ -5,7 +5,7 @@ import { api } from "./api";
 
 export interface Me {
   id: string; email: string | null; displayName: string; nickname: string | null; nicknameForAi: string | null; locale: Locale;
-  telegramLinked: boolean; telegramUsername: string | null; needsGate: boolean;
+  telegramLinked: boolean; telegramUsername: string | null; needsGate: boolean; needsEmailVerify: boolean;
   balance: { purchased: number; reward: number; total: number };
 }
 export interface Config {

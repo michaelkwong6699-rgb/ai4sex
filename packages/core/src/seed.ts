@@ -28,8 +28,8 @@ export async function seed(core: Core, opts: { adminEmail: string; adminPassword
   if (Number(na) === 0) {
     await db.insert(announcements).values({
       type: "event", placements: ["web_banner", "web_inbox"], audience: {},
-      title: { en: "Welcome bonus: 30 free credits for new members", "zh-CN": "新用户注册即送 30 积分", "zh-TW": "新用戶註冊即送 30 積分" },
-      body: { en: "Chat with any companion for free. Credits are valid for 30 days.", "zh-CN": "可与任意角色免费聊天,赠送积分 30 天内有效。", "zh-TW": "可與任意角色免費聊天,贈送積分 30 天內有效。" },
+      title: { en: "Welcome bonus: 30 free credits for new members", "zh-CN": "新用户免费领 30 积分", "zh-TW": "新用戶免費領 30 積分" },
+      body: { en: "Verify your email to get them, then chat with any companion. Credits are valid for 30 days.", "zh-CN": "验证邮箱后到账,可与任意角色聊天,30 天内有效。", "zh-TW": "驗證信箱後入帳,可與任意角色聊天,30 天內有效。" },
       startsAt: new Date(Date.now() - 60_000),
     });
   }
