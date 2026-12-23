@@ -4,7 +4,7 @@ import { EN, LOAD, LOCALES, RTL, detectLocale, type DictKey, type Locale } from 
 import { api } from "./api";
 
 export interface Me {
-  id: string; email: string | null; displayName: string; nicknameForAi: string | null; locale: Locale;
+  id: string; email: string | null; displayName: string; nickname: string | null; nicknameForAi: string | null; locale: Locale;
   telegramLinked: boolean; telegramUsername: string | null; needsGate: boolean;
   balance: { purchased: number; reward: number; total: number };
 }

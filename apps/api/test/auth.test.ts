@@ -41,8 +41,9 @@ async function gate(extra: Record<string, string> = {}) {
 }
 let ipN = 10;
 const nextIp = () => `10.0.${Math.floor(++ipN / 250)}.${ipN % 250}`; // 每次换一个 IP,避免撞上每分钟限流
-const start = (jar: Record<string, string>, body: Record<string, unknown>, ip = nextIp()) =>
-  app.inject({ method: "POST", url: "/api/auth/register/start", payload: { password: "Secret123", passwordConfirm: "Secret123", captchaToken: "dev-pass", ...body }, cookies: jar, headers: { "cf-connecting-ip": ip } });
+let nickN = 0;
+const start = (jar: Record<string, string>, body: Record<string, unknown>, ip = nextIp()) => // 注册必须带昵称,没指定就给一个不重复的
+  app.inject({ method: "POST", url: "/api/auth/register/start", payload: { nickname: `Guest ${++nickN}`, password: "Secret123", passwordConfirm: "Secret123", captchaToken: "dev-pass", ...body }, cookies: jar, headers: { "cf-connecting-ip": ip } });
 const verifyCode = (jar: Record<string, string>, email: string, code: string, ip = nextIp()) =>
   app.inject({ method: "POST", url: "/api/auth/register/verify", payload: { email, code }, cookies: jar, headers: { "cf-connecting-ip": ip } });
 
@@ -67,7 +68,7 @@ describe("邮箱注册", () => {
 
   it("发验证码 → 填错 → 填对后建号、自动登录,邀请码 8 位大写字母 + 数字", async () => {
     const jar = await gate();
-    let r = await start(jar, { email: "Alice@T.io", displayName: "Alice", locale: "zh-CN" });
+    let r = await start(jar, { email: "Alice@T.io", nickname: "Alice", locale: "zh-CN" });
     expect(r.statusCode).toBe(200);
     expect(r.json()).toMatchObject({ email: "alice@t.io", expiresInSeconds: 600, resendInSeconds: 60, refCode: null });
     const mail = mailer.outbox!.at(-1)!;
@@ -85,7 +86,7 @@ describe("邮箱注册", () => {
     expect(r.json()).toMatchObject({ error: "CODE_INVALID", remaining: 4 });
     r = await verifyCode(jar, "alice@t.io", code);
     expect(r.statusCode).toBe(200);
-    expect(r.json().user).toMatchObject({ email: "alice@t.io", displayName: "Alice", locale: "zh-CN" });
+    expect(r.json().user).toMatchObject({ email: "alice@t.io", nickname: "Alice", locale: "zh-CN" });
     expect(r.json().user.balance.total).toBe(30); // 注册赠送
     expect(cookiesOf(r).sid).toBeTruthy();
     // 同一个验证码不能再用
@@ -159,6 +160,65 @@ describe("邮箱注册", () => {
   });
 });
 
+describe("公开昵称", () => {
+  const live = async () => (await app.inject({ method: "GET", url: "/api/live" })).json().hosts[0];
+  const patch = (jar: Record<string, string>, nickname: string) => app.inject({ method: "PATCH", url: "/api/me", payload: { nickname }, cookies: jar });
+
+  it("邮箱注册必须填昵称,重复的不收,而且不会发验证码", async () => {
+    const jar = await gate();
+    const n = mailer.outbox!.length;
+    expect((await start(jar, { email: "nn1@t.io", nickname: undefined })).json().error).toBe("NICKNAME_REQUIRED");
+    expect((await start(jar, { email: "nn1@t.io", nickname: "  " })).json().error).toBe("NICKNAME_REQUIRED");
+    expect((await start(jar, { email: "nn1@t.io", nickname: "nn1@t.io" })).json().error).toBe("NICKNAME_INVALID");
+    const r = await start(jar, { email: "nn1@t.io", nickname: " ALICE " });
+    expect(r.statusCode).toBe(409);
+    expect(r.json().error).toBe("NICKNAME_TAKEN");
+    expect(mailer.outbox!.length).toBe(n);
+  });
+
+  it("等验证码时昵称被别人抢先:验证码不作废,换一个昵称就能完成注册", async () => {
+    const jar = await gate();
+    await start(jar, { email: "slow@t.io", nickname: "Racer" });
+    await start(jar, { email: "fast@t.io", nickname: "racer" });
+    expect((await verifyCode(jar, "fast@t.io", lastCode("fast@t.io"))).statusCode).toBe(200);
+    const code = lastCode("slow@t.io");
+    expect((await verifyCode(jar, "slow@t.io", code)).json().error).toBe("NICKNAME_TAKEN");
+    const r = await app.inject({ method: "POST", url: "/api/auth/register/verify", payload: { email: "slow@t.io", code, nickname: "Racer 2" }, cookies: jar, headers: { "cf-connecting-ip": nextIp() } });
+    expect(r.statusCode).toBe(200);
+    expect(r.json().user.nickname).toBe("Racer 2");
+  });
+
+  it("没有昵称的账号不能在直播间发言或送礼,也不扣积分;设好昵称就可以,别人看到的是昵称", async () => {
+    let jar = await gate();
+    const r0 = await app.inject({ method: "POST", url: "/api/auth/register", payload: { email: "private.name@t.io", password: "Secret123" }, cookies: jar, headers: { "cf-connecting-ip": nextIp() } });
+    jar = { ...jar, ...cookiesOf(r0) };
+    expect(r0.json().user.nickname).toBeNull();
+    const h = await live();
+    const room = (await app.inject({ method: "GET", url: `/api/live/${h.slug}` })).json();
+    const say = (requestId: string) => app.inject({ method: "POST", url: `/api/live/${h.id}/messages`, payload: { text: "hello there", requestId }, cookies: jar });
+    let r = await say("nick-msg-1");
+    expect(r.statusCode).toBe(403);
+    expect(r.json().error).toBe("NICKNAME_REQUIRED");
+    r = await app.inject({ method: "POST", url: `/api/live/${h.id}/gifts`, payload: { giftId: room.gifts[0].id, requestId: "nick-gift-1" }, cookies: jar });
+    expect(r.json().error).toBe("NICKNAME_REQUIRED");
+    expect((await app.inject({ method: "GET", url: "/api/me", cookies: jar })).json().user.balance).toEqual(r0.json().user.balance);
+    expect((await patch(jar, "alice")).json().error).toBe("NICKNAME_TAKEN");
+    expect((await patch(jar, "Stargazer")).json().user.nickname).toBe("Stargazer");
+    r = await say("nick-msg-2");
+    expect(r.statusCode).toBe(200);
+    expect(r.json().event.name).toBe("Stargazer");
+    const ev = (await app.inject({ method: "GET", url: `/api/live/${h.id}/events` })).body;
+    expect(ev).toContain("Stargazer");
+    expect(ev).not.toContain("private.name");
+  });
+
+  it("昵称设好后不能清空", async () => {
+    const l = await app.inject({ method: "POST", url: "/api/auth/login", payload: { email: "private.name@t.io", password: "Secret123", captchaToken: "dev-pass" }, headers: { "cf-connecting-ip": nextIp() } });
+    expect((await patch(cookiesOf(l), "")).json().error).toBe("NICKNAME_INVALID");
+    expect((await app.inject({ method: "GET", url: "/api/me", cookies: cookiesOf(l) })).json().user.nickname).toBe("Stargazer");
+  });
+});
+
 describe("Google 登录", () => {
   async function googleLogin(jar: Record<string, string>, email: string, next = "/") {
     let r = await app.inject({ method: "GET", url: `/api/auth/google?next=${encodeURIComponent(next)}`, cookies: jar });
@@ -183,6 +243,7 @@ describe("Google 登录", () => {
     const g = await profileOf("gina@gmail.com");
     expect(g.user.googleSub).toMatch(/^mock-/);
     expect(g.user.passwordHash).toBeNull();
+    expect(g.user.nickname).toBeNull(); // Google 的真名不当公开昵称,进直播间时再自己取
     expect(g.profile.referrerId).toBe(alice.user.id);
     expect(g.profile.code).toMatch(/^[A-Z0-9]{8}$/);
     // 用 Google 注册的账号用密码登录:提示用 Google 登录

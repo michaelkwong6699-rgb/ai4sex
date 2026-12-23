@@ -1,3 +1,4 @@
+import { ANON_NAME } from "./nickname.js";
 import crypto from "node:crypto";
 import { and, eq, like, lt } from "drizzle-orm";
 import type { DB } from "./db/client.js";
@@ -76,7 +77,7 @@ export function createAttuneBridge(db: DB, ledger: Ledger, settings: Settings, d
     }
     const el = await deps.attune.eligibility(userId);
     return {
-      status: u.status, name: u.displayName || u.email?.split("@")[0] || "member", locale: u.locale,
+      status: u.status, name: u.nickname || ANON_NAME, locale: u.locale,
       tier: tier.key, features, required, limits: { hosts: el.maxHosts }, enabled: a.enabled,
     };
   }

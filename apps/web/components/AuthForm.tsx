@@ -92,6 +92,7 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
   const [wait, setWait] = useState(0);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
+  const [renick, setRenick] = useState(false); // 等验证码时昵称被别人抢先:在验证码这一步直接换一个
   const [invited, setInvited] = useState<string | null>(null);
   const [demoCode, setDemoCode] = useState<string | null>(null);
 
@@ -112,6 +113,7 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
   const showError = (e: unknown) => {
     const code = e instanceof ApiError ? e.code : "ERROR";
     const d = e instanceof ApiError ? e.data : {};
+    if (code.startsWith("NICKNAME_")) setRenick(true);
     if (code === "CODE_TOO_SOON" && d?.retryAfter) setWait(d.retryAfter);
     setErr(authErr(locale, code, { n: d?.remaining ?? 0, s: d?.retryAfter ?? 60 }) ?? t("err_generic"));
   };
@@ -145,16 +147,16 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
     setBusy(true);
     try {
       const r = await api<{ email: string; resendInSeconds: number; demoCode?: string }>("/api/auth/register/start", {
-        body: { email, password, passwordConfirm: password2, inviteCode: invite.trim() || undefined, displayName: name || undefined, locale, captchaToken: token ?? undefined },
+        body: { email, password, passwordConfirm: password2, inviteCode: invite.trim() || undefined, nickname: name, locale, captchaToken: token ?? undefined },
       });
-      setSentTo(r.email); setWait(r.resendInSeconds); setStep("code"); setCode(r.demoCode ?? ""); setDemoCode(r.demoCode ?? null);
+      setRenick(false); setSentTo(r.email); setWait(r.resendInSeconds); setStep("code"); setCode(r.demoCode ?? ""); setDemoCode(r.demoCode ?? null);
     } catch (e) { showError(e); } finally { setBusy(false); used(); }
   }
 
   async function verify(e: React.FormEvent) {
     e.preventDefault();
     setErr(""); setBusy(true);
-    try { await api("/api/auth/register/verify", { body: { email: sentTo, code: code.trim() } }); await afterLogin(); }
+    try { await api("/api/auth/register/verify", { body: { email: sentTo, code: code.trim(), nickname: renick ? name : undefined } }); await afterLogin(); }
     catch (e) { showError(e); } finally { setBusy(false); }
   }
 
@@ -179,6 +181,7 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
       {demoCode && <DemoCodeNote code={demoCode} />}
       <input className="input text-center font-mono text-2xl tracking-[0.5em] placeholder:font-sans placeholder:text-base placeholder:tracking-normal" inputMode="numeric" autoComplete="one-time-code" maxLength={6} required pattern="\d{6}"
         placeholder={at("code_ph")} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))} data-testid="code" autoFocus />
+      {renick && <input className="input" dir={name ? "auto" : undefined} required minLength={2} maxLength={20} autoComplete="off" placeholder={at("nick_ph")} aria-label={at("nick_label")} value={name} onChange={(e) => setName(e.target.value)} data-testid="display-name" />}
       {errBox}
       <button className="btn-primary w-full" disabled={busy || code.length !== 6} data-testid="verify">{at("verify")}</button>
       {wait <= 0 && human}
@@ -209,7 +212,7 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
       )}
 
       {auth?.email !== false && <>
-        {mode === "register" && <input className="input" placeholder={t("display_name")} value={name} onChange={(e) => setName(e.target.value)} maxLength={40} data-testid="display-name" />}
+        {mode === "register" && <div><input className="input" dir={name ? "auto" : undefined} required minLength={2} maxLength={20} autoComplete="off" placeholder={at("nick_ph")} aria-label={at("nick_label")} value={name} onChange={(e) => setName(e.target.value)} data-testid="display-name" /><p className="mt-1 text-xs text-white/50">{at("nick_hint")}</p></div>}
         <input className="input" type="email" required autoComplete="email" placeholder={t("email")} value={email} onChange={(e) => setEmail(e.target.value)} data-testid="email" />
         <div className="relative">
           <input className="input pe-14" type={showPw ? "text" : "password"} required minLength={8} maxLength={128} autoComplete={mode === "login" ? "current-password" : "new-password"}

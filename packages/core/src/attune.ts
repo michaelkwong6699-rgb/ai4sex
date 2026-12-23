@@ -11,6 +11,7 @@ import type { Settings } from "./settings.js";
 import type { ChatProvider } from "./providers.js";
 import type { Renderer } from "./attune-render.js";
 import { pick } from "./i18n.js";
+import { ANON_NAME } from "./nickname.js";
 
 /**
  * 知音 Attune —— 数字人直播板块。
@@ -75,6 +76,14 @@ export function createAttune(db: DB, ledger: Ledger, settings: Settings, deps: {
   async function hostById(id: string) {
     const [h] = await db.select().from(attuneHosts).where(eq(attuneHosts.id, id));
     return h;
+  }
+  /** 给观众看的名字一律用现在的昵称。早期记录里存过注册名或邮箱前缀,不能再露出来 */
+  async function publicNames(rows: (typeof attuneEvents.$inferSelect)[]) {
+    const byUser = (e: (typeof rows)[number]) => e.userId !== null && (e.type === "chat" || e.type === "gift");
+    const ids = [...new Set(rows.filter(byUser).map((e) => e.userId!))];
+    if (!ids.length) return rows;
+    const names = new Map((await db.select({ id: users.id, nickname: users.nickname }).from(users).where(inArray(users.id, ids))).map((u) => [u.id, u.nickname]));
+    return rows.map((e) => (byUser(e) ? { ...e, name: names.get(e.userId!) || ANON_NAME } : e));
   }
   async function emit(e: typeof attuneEvents.$inferInsert) {
     const [r] = await db.insert(attuneEvents).values(e).returning();
@@ -185,7 +194,7 @@ export function createAttune(db: DB, ledger: Ledger, settings: Settings, deps: {
         renderMode: render ? await render.modeOf(h) : "browser", renderVersion: render?.version(h.id) ?? 0,
         actions: Object.fromEntries(actions.map((a) => [a.key, { anim: a.anim, videoUrl: h.actionMedia[a.key] || a.videoUrl || null, label: pick(a.labels, locale) }])),
         gifts: gifts.map((g) => ({ id: g.id, label: pick(g.labels, locale), emoji: g.emoji, credits: g.credits, animation: g.animation })),
-        events: recent.reverse(), viewers: viewerCount(h.id),
+        events: await publicNames(recent.reverse()), viewers: viewerCount(h.id),
         rules: { questionPriceCredits: c.questionPriceCredits, cooldownSec: c.userMsgCooldownSec, purchasedOnlyGifts: c.giftsPurchasedOnly },
       };
     },
@@ -199,7 +208,7 @@ export function createAttune(db: DB, ledger: Ledger, settings: Settings, deps: {
       api.heartbeat(hostId, viewerKey);
       const h = await hostById(hostId);
       const rows = await db.select().from(attuneEvents).where(and(eq(attuneEvents.hostId, hostId), gt(attuneEvents.seq, after))).orderBy(asc(attuneEvents.seq)).limit(100);
-      return { events: rows, live: h?.status === "live", viewers: viewerCount(hostId), serverNow: Date.now(), liveSince: h?.liveSince ?? null, renderVersion: render?.version(hostId) ?? 0 };
+      return { events: await publicNames(rows), live: h?.status === "live", viewers: viewerCount(hostId), serverNow: Date.now(), liveSince: h?.liveSince ?? null, renderVersion: render?.version(hostId) ?? 0 };
     },
 
     async postMessage(userId: string, displayName: string, hostId: string, text: string, requestId: string) {

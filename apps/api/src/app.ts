@@ -149,7 +149,7 @@ export async function buildApp(core: Core, cfg: ApiConfig) {
     reply.setCookie("sid", sign(cfg.sessionSecret + ":user", { uid: u.id, ep: u.sessionEpoch, exp: Date.now() + 30 * 86400_000 }), { ...cookieOpts, maxAge: 30 * 86400 });
 
   const publicUser = async (u: NonNullable<Awaited<ReturnType<typeof userSession>>>) => ({
-    id: u.id, email: u.email, displayName: u.displayName, nicknameForAi: u.nicknameForAi, locale: u.locale,
+    id: u.id, email: u.email, displayName: u.displayName, nickname: u.nickname, nicknameForAi: u.nicknameForAi, locale: u.locale,
     telegramLinked: !!u.telegramId, telegramUsername: u.telegramUsername, source: u.source,
     needsGate: await core.gate.needsConfirm(u), balance: await core.ledger.balance(u.id),
   });
@@ -211,7 +211,7 @@ export async function buildApp(core: Core, cfg: ApiConfig) {
   app.post("/api/auth/register/start", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (req) => {
     const body = z.object({
       email: z.string().max(200), password: z.string().max(200), passwordConfirm: z.string().max(200),
-      inviteCode: z.string().max(20).optional().nullable(), displayName: z.string().max(40).optional(), locale: z.string().optional(),
+      inviteCode: z.string().max(20).optional().nullable(), nickname: z.string().max(100).optional().nullable(), locale: z.string().optional(),
       captchaToken: z.string().max(4096).optional(),
     }).parse(req.body);
     await needCaptcha(req, body.captchaToken, "register");
@@ -221,7 +221,7 @@ export async function buildApp(core: Core, cfg: ApiConfig) {
 
   // 第二步:填邮箱验证码 → 建号、自动登录(推广关系在这一步生效)
   app.post("/api/auth/register/verify", { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } }, async (req, reply) => {
-    const body = z.object({ email: z.string().max(200), code: z.string().max(12) }).parse(req.body);
+    const body = z.object({ email: z.string().max(200), code: z.string().max(12), nickname: z.string().max(100).optional() }).parse(req.body);
     const u = await core.signup.verify({ ...body, ip: req.ip, userAgent: req.headers["user-agent"] });
     reply.clearCookie("ref", { path: "/" });
     setSession(reply, u);
@@ -246,7 +246,7 @@ export async function buildApp(core: Core, cfg: ApiConfig) {
   // 开发 / 测试专用:不发验证码直接建号(生产环境关闭)
   if (!cfg.production) {
     app.post("/api/auth/register", { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (req, reply) => {
-      const body = z.object({ email: z.string(), password: z.string(), displayName: z.string().max(40).optional(), locale: z.string().optional() }).parse(req.body);
+      const body = z.object({ email: z.string(), password: z.string(), displayName: z.string().max(40).optional(), nickname: z.string().max(100).optional(), locale: z.string().optional() }).parse(req.body);
       const u = await core.accounts.register({
         ...body, country: countryOf(req), ageConfirmed: await ageOk(req), ip: req.ip, userAgent: req.headers["user-agent"], refCode: req.cookies.ref ?? null,
       });
@@ -368,7 +368,8 @@ export async function buildApp(core: Core, cfg: ApiConfig) {
 
   app.patch("/api/me", async (req) => {
     const u = await requireUser(req);
-    const body = z.object({ displayName: z.string().max(40).optional(), nicknameForAi: z.string().max(40).nullable().optional(), locale: z.string().optional() }).parse(req.body);
+    const { nickname, ...body } = z.object({ nickname: z.string().max(100).optional(), displayName: z.string().max(40).optional(), nicknameForAi: z.string().max(40).nullable().optional(), locale: z.string().optional() }).parse(req.body);
+    if (nickname !== undefined) await core.accounts.setNickname(u.id, nickname);
     const nu = await core.accounts.updateProfile(u.id, body);
     return { user: await publicUser(nu!) };
   });
@@ -526,6 +527,11 @@ export async function buildApp(core: Core, cfg: ApiConfig) {
     const u = await userSession(req);
     return u ? `u:${u.id}` : `a:${crypto.createHash("sha1").update(`${req.ip}|${req.headers["user-agent"] ?? ""}`).digest("hex").slice(0, 16)}`;
   };
+  /** 直播间里人人看得到名字:必须先有公开昵称,绝不用注册名或邮箱前缀顶替 */
+  const liveNameOf = (u: { nickname: string | null }) => {
+    if (!u.nickname) throw new AppError("NICKNAME_REQUIRED", 403);
+    return u.nickname;
+  };
   app.get("/api/live", async (req) => {
     const u = await userSession(req);
     return { hosts: await core.attune.liveHosts(await localeOf(req)), eligibility: u ? await core.attune.eligibility(u.id) : null, enabled: (await core.settings.get("attune")).enabled };
@@ -539,14 +545,14 @@ export async function buildApp(core: Core, cfg: ApiConfig) {
     const u = await requireUser(req);
     if (await core.gate.needsConfirm(u)) throw new AppError("AGE_GATE_REQUIRED", 403);
     const body = z.object({ text: z.string().min(1).max(300), requestId: z.string().min(8).max(64) }).parse(req.body);
-    const e = await core.attune.postMessage(u.id, u.nicknameForAi || u.displayName, (req.params as any).id, body.text, `live-msg:${u.id}:${body.requestId}`);
+    const e = await core.attune.postMessage(u.id, liveNameOf(u), (req.params as any).id, body.text, `live-msg:${u.id}:${body.requestId}`);
     return { event: e, balance: await core.ledger.balance(u.id) };
   });
   app.post("/api/live/:id/gifts", { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (req) => {
     const u = await requireUser(req);
     if (await core.gate.needsConfirm(u)) throw new AppError("AGE_GATE_REQUIRED", 403);
     const body = z.object({ giftId: z.string().uuid(), requestId: z.string().min(8).max(64) }).parse(req.body);
-    const e = await core.attune.gift(u.id, u.nicknameForAi || u.displayName, (req.params as any).id, body.giftId, `live-gift:${u.id}:${body.requestId}`);
+    const e = await core.attune.gift(u.id, liveNameOf(u), (req.params as any).id, body.giftId, `live-gift:${u.id}:${body.requestId}`);
     return { event: e, balance: await core.ledger.balance(u.id) };
   });
 

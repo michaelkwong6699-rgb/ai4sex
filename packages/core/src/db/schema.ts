@@ -13,6 +13,8 @@ export const users = pgTable("users", {
   telegramId: bigint("telegram_id", { mode: "number" }),
   telegramUsername: text("telegram_username"),
   displayName: text("display_name").notNull().default(""),
+  nickname: text("nickname"), // 公开昵称(直播间显示),全站不重复;Google / Telegram / 老账号可以先空着,进直播间发言前必须设
+  nicknameKey: text("nickname_key"), // 查重用:小写、去空格后的昵称
   nicknameForAi: text("nickname_for_ai"),
   locale: text("locale").notNull().default("en"),
   country: text("country"),
@@ -28,6 +30,7 @@ export const users = pgTable("users", {
   uniqueIndex("users_email_uq").on(t.email),
   uniqueIndex("users_telegram_uq").on(t.telegramId),
   uniqueIndex("users_google_uq").on(t.googleSub),
+  uniqueIndex("users_nickname_uq").on(t.nicknameKey),
   index("users_created_idx").on(t.createdAt),
 ]);
 

@@ -71,6 +71,13 @@
       "when": 1795710357688,
       "tag": "0009_elite_onslaught",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797993540547,
+      "tag": "0010_concerned_lucky_pierre",
+      "breakpoints": true
     }
   ]
 }

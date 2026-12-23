@@ -2,6 +2,8 @@
 import Link from "next/link";
 import { use, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useApp } from "@/lib/app";
+import { NicknameForm } from "@/components/NicknameForm";
+import { authErr } from "@/components/authText";
 import { api, ApiError, rid } from "@/lib/api";
 
 interface Ev { seq: number; type: "chat" | "reply" | "gift" | "system"; userId?: string | null; name: string; text: string; giftId: string | null; credits: number; replyTo: number | null; audioUrl?: string | null; audioMs?: number | null; createdAt: string }
@@ -164,7 +166,7 @@ export default function LiveRoom({ params }: { params: Promise<{ slug: string }>
   const giftOf = (id: string | null) => room.gifts.find((g) => g.id === id);
   const errText = (e: unknown) => {
     const c = e instanceof ApiError ? e.code : "";
-    return c === "TOO_FAST" ? t("lv_too_fast") : c === "INSUFFICIENT_PURCHASED_CREDITS" || c === "INSUFFICIENT_CREDITS" ? t("lv_need_purchased") : c === "SELF_GIFT_NOT_ALLOWED" ? t("lv_self_gift") : c === "NOT_LIVE" ? t("lv_offline") : t("err_generic");
+    return c === "TOO_FAST" ? t("lv_too_fast") : c === "INSUFFICIENT_PURCHASED_CREDITS" || c === "INSUFFICIENT_CREDITS" ? t("lv_need_purchased") : c === "SELF_GIFT_NOT_ALLOWED" ? t("lv_self_gift") : c === "NOT_LIVE" ? t("lv_offline") : authErr(locale, c) ?? t("err_generic");
   };
   async function send(e: React.FormEvent) {
     e.preventDefault();
@@ -173,7 +175,9 @@ export default function LiveRoom({ params }: { params: Promise<{ slug: string }>
     try { const r = await api<{ balance: any }>(`/api/live/${room!.host.id}/messages`, { body: { text, requestId: rid() } }); setText(""); setBalance(r.balance); }
     catch (x) { setErr(errText(x)); }
   }
+  const needNick = !!me && me.nickname === null; // 没有公开昵称:先设昵称才能发言、送礼
   async function gift(id: string) {
+    if (needNick) { setErr(authErr(locale, "NICKNAME_REQUIRED")!); return; }
     setErr("");
     try { const r = await api<{ balance: any }>(`/api/live/${room!.host.id}/gifts`, { body: { giftId: id, requestId: rid() } }); setBalance(r.balance); }
     catch (x) { setErr(errText(x)); }
@@ -244,7 +248,7 @@ export default function LiveRoom({ params }: { params: Promise<{ slug: string }>
           ))}
         </div>
         {err && <p className="mt-2 text-xs text-rose-300" data-testid="live-err">{err} {err === t("lv_need_purchased") && <Link className="underline" href="/wallet">{t("topup_now")}</Link>}</p>}
-        {me ? (
+        {needNick ? <div className="mt-2"><NicknameForm prompt onSaved={() => setErr("")} /></div> : me ? (
           <form onSubmit={send} className="mt-2 flex gap-2">
             <input className="input" value={text} maxLength={300} onChange={(e) => setText(e.target.value)} placeholder={t("lv_say")} disabled={!live} data-testid="live-input" />
             <button className="btn-primary shrink-0" disabled={!live || !text.trim()} data-testid="live-send">{t("lv_send")}</button>

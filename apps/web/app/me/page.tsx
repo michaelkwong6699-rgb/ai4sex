@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useApp } from "@/lib/app";
 import { api } from "@/lib/api";
+import { NicknameForm } from "@/components/NicknameForm";
 
 export default function Me() {
   const { t, me, refresh } = useApp();
@@ -22,6 +23,9 @@ export default function Me() {
       <h1 className="text-2xl font-bold">{t("me_title")}</h1>
       <div className="card space-y-3 p-5">
         <div className="text-sm text-white/60">{me.email}</div>
+        <NicknameForm />
+      </div>
+      <div className="card space-y-3 p-5">
         <label className="block text-sm">{t("nickname")}</label>
         <input className="input" value={nick} maxLength={40} onChange={(e) => setNick(e.target.value)} />
         <button className="btn-primary" onClick={save}>{saved ? t("saved") : t("save")}</button>
