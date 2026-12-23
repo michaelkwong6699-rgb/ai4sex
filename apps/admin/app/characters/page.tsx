@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { api, errText } from "@/lib/api";
+import { uploadImage } from "@/lib/image";
 import { PageTitle } from "@/components/Layout";
 import { I18nFields } from "@/components/I18nFields";
 
@@ -8,11 +9,14 @@ const EMPTY = { slug: "", name: "", persona: "", tagline: {}, greeting: {}, imag
 const EMPTY_CAT = { slug: "", name: {} as Record<string, string>, icon: "", sort: 20, isActive: true, hiddenCountries: [] as string[] };
 const cn = (m: Record<string, string> | undefined) => m?.["zh-CN"] || m?.en || Object.values(m ?? {})[0] || "";
 
-/** 读图片 → 上传 → 返回地址 */
-async function upload(file: File): Promise<string> {
-  const dataUrl = await new Promise<string>((ok, bad) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.onerror = bad; r.readAsDataURL(file); });
-  return (await api<{ url: string }>("/upload-image", { body: { dataUrl } })).url;
-}
+interface PortraitInfo { provider: string; model: string; live: boolean; usdPerImage: number; /** 正式网站上没接真实图片服务时为 false */ ready: boolean }
+/** 还在用系统自带的示意头像(或没有头像) */
+const noPhoto = (c: { avatarUrl?: string }) => !c.avatarUrl || c.avatarUrl.startsWith("/static/avatars/");
+/** 没填网址标识时按名字生成:Luna → luna;中文名等没有英文字母的 → char-xxxxxx */
+const slugFrom = (name: string) => {
+  const s = name.normalize("NFD").toLowerCase().replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").slice(0, 40).replace(/^-+|-+$/g, "");
+  return s.length >= 2 ? s : `char-${crypto.randomUUID().slice(0, 6)}`;
+};
 
 export default function Characters() {
   const [list, setList] = useState<any[]>([]);
@@ -23,21 +27,27 @@ export default function Characters() {
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const [voices, setVoices] = useState<{ id: string; label: string; gender: string }[]>([]);
+  const [portrait, setPortrait] = useState<PortraitInfo | null>(null);
+  const [drawing, setDrawing] = useState(false);
+  const [imgErr, setImgErr] = useState(""); // 上传 / 生成图片的错误,显示在图片下面
+  const [batch, setBatch] = useState<{ done: number; total: number; failed: string[]; running: boolean } | null>(null);
   const load = () => {
     api("/characters").then((r) => setList(r.characters)).catch(() => {});
     api("/character-categories").then((r) => setCats(r.categories)).catch(() => {});
     api("/settings").then((r) => setVoices(r.settings.render.voices ?? [])).catch(() => {});
   };
-  useEffect(() => { load(); }, []);
+  useEffect(() => { load(); api<PortraitInfo>("/portraits/status").then(setPortrait).catch(() => {}); }, []);
   const catName = (id: string) => { const c = cats.find((x) => x.id === id); return c ? `${c.icon} ${cn(c.name)}` : "?"; };
   const shown = filter === "all" ? list : filter === "none" ? list.filter((c) => !c.categoryIds?.length) : list.filter((c) => c.categoryIds?.includes(filter));
 
   async function save() {
     setErr("");
+    if (!edit.name.trim()) return setErr("请填写「名字」");
+    if (edit.persona.trim().length < 10) return setErr("请填写「人设」,至少 10 个字");
     try {
       const { id, createdAt, ownerId, sourceCreationId, ...body } = edit;
-      await api(id ? `/characters/${id}` : "/characters", { method: id ? "PUT" : "POST", body: { ...body, sort: Number(body.sort), age: Number(body.age) || 0 } });
-      setEdit(null); load();
+      await api(id ? `/characters/${id}` : "/characters", { method: id ? "PUT" : "POST", body: { ...body, slug: body.slug.trim() || slugFrom(body.name), sort: Number(body.sort), age: Number(body.age) || 0 } });
+      setEdit(null); setImgErr(""); load();
     } catch (e) { setErr(errText(e)); }
   }
   async function saveCat() {
@@ -54,8 +64,33 @@ export default function Characters() {
   }
   async function pickImage(f: File | undefined) {
     if (!f) return;
-    setBusy(true); setErr("");
-    try { const url = await upload(f); setEdit((e: any) => ({ ...e, avatarUrl: url })); } catch (e) { setErr(errText(e)); } finally { setBusy(false); }
+    setBusy(true); setImgErr("");
+    try { const url = await uploadImage(f); setEdit((e: any) => (e ? { ...e, avatarUrl: url } : e)); } catch (e) { setImgErr(errText(e)); } finally { setBusy(false); }
+  }
+  const cost = (n: number) => (portrait?.live ? `约 $${(n * portrait.usdPerImage).toFixed(2)}(${portrait.model})` : "模拟图,不花钱");
+  /** 按编辑框里的外貌描述生成一张,先放进编辑框预览,点保存才生效 */
+  async function drawPortrait() {
+    if (!confirm(`生成 1 张写实形象图,${cost(1)}。生成后先预览,点「保存」才会换上。继续?`)) return;
+    setDrawing(true); setImgErr("");
+    const target = edit.id ?? null;
+    try {
+      const { url } = await api<{ url: string }>("/portraits", { body: { imagePrompt: edit.imagePrompt, age: Number(edit.age) || 0 } });
+      setEdit((e: any) => (e && (e.id ?? null) === target ? { ...e, avatarUrl: url } : e));
+    } catch (e) { setImgErr(errText(e)); } finally { setDrawing(false); }
+  }
+  const missing = list.filter(noPhoto);
+  /** 给还在用示意头像的角色逐个生成,每个成功就直接换上;失败的留着旧头像,可以再点一次只补这些 */
+  async function drawMissing() {
+    if (!confirm(`给 ${missing.length} 个还没有写实图的角色各生成 1 张并直接换上,${cost(missing.length)}。继续?`)) return;
+    const failed: string[] = [];
+    setBatch({ done: 0, total: missing.length, failed, running: true });
+    for (const [i, c] of missing.entries()) {
+      try {
+        const { character } = await api(`/characters/${c.id}/portrait`, { method: "POST" });
+        setList((l) => l.map((x) => (x.id === c.id ? character : x)));
+      } catch (e) { failed.push(`${c.name}:${errText(e)}`); }
+      setBatch({ done: i + 1, total: missing.length, failed: [...failed], running: i + 1 < missing.length });
+    }
   }
   const toggleCat = (id: string) => setEdit({ ...edit, categoryIds: edit.categoryIds.includes(id) ? edit.categoryIds.filter((x: string) => x !== id) : [...edit.categoryIds, id] });
 
@@ -80,6 +115,15 @@ export default function Characters() {
           ))}
           <button className={`rounded-full border px-3 py-1 ${filter === "none" ? "border-gray-900 bg-gray-900 text-white" : ""}`} onClick={() => setFilter("none")}>未分类 {list.filter((c) => !c.categoryIds?.length).length}</button>
         </div>
+      </div>
+
+      <div className="panel mb-4 flex flex-wrap items-center gap-3 p-4 text-sm" data-testid="portrait-panel">
+        <div className="min-w-0 flex-1">
+          <b>写实形象图</b>
+          <p className="text-xs text-gray-500">按每个角色的「照片 / 视频提示词」生成一张写实照片当头像。{portrait && (portrait.live ? `图片服务:${portrait.provider} · ${portrait.model},每张约 $${portrait.usdPerImage}` : (portrait.ready ? "现在是模拟模式:出来的是占位图,不花钱" : "还没有接上真实的图片服务,暂时不能生成,可以先上传图片"))}</p>
+          {batch && <p className="mt-1 text-xs" role="status" data-testid="portrait-progress">{batch.running ? "正在生成" : "已完成"} {batch.done} / {batch.total}{batch.failed.length ? `,失败 ${batch.failed.length} 个(旧头像没动):${batch.failed.join(";")}` : ""}</p>}
+        </div>
+        <button className="btn-line" data-testid="portrait-batch" disabled={!portrait?.ready || !missing.length || !!batch?.running} onClick={drawMissing}>{missing.length ? `给 ${missing.length} 个角色生成` : "都有写实图了"}</button>
       </div>
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -130,12 +174,14 @@ export default function Characters() {
               <div className="w-32 shrink-0">
                 <div className="mb-1 aspect-[3/4] w-32 overflow-hidden rounded bg-gray-100">{edit.avatarUrl && <img src={edit.avatarUrl} alt="" className="h-full w-full object-cover" />}</div>
                 <label className="btn-line block cursor-pointer text-center text-xs">{busy ? "上传中…" : "上传头像"}<input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" data-testid="avatar-file" onChange={(e) => pickImage(e.target.files?.[0])} /></label>
-                <div className="mt-1 text-[11px] text-gray-400">建议竖图 3:4,≤5MB</div>
+                <button type="button" className="btn-line mt-1 w-full text-xs" disabled={!portrait?.ready || drawing || !edit.imagePrompt.trim()} data-testid="portrait-one" onClick={drawPortrait}>{drawing ? "生成中…" : "AI 生成写实图"}</button>
+                {imgErr && <p className="mt-1 text-xs text-rose-600" role="alert" data-testid="image-error">{imgErr}</p>}
+                <div className="mt-1 text-[11px] text-gray-400">建议竖图 3:4;大图会自动缩小。AI 生成要先填下面的「照片 / 视频提示词」</div>
               </div>
               <div className="flex-1 space-y-2">
                 <div className="grid grid-cols-3 gap-2">
                   <label className="text-sm">名字<input className="field" data-testid="char-name" value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></label>
-                  <label className="text-sm">网址标识<input className="field" data-testid="char-slug" value={edit.slug} onChange={(e) => setEdit({ ...edit, slug: e.target.value })} placeholder="如 luna" /></label>
+                  <label className="text-sm">网址标识<input className="field" data-testid="char-slug" value={edit.slug} onChange={(e) => setEdit({ ...edit, slug: e.target.value })} placeholder="留空自动生成" /></label>
                   <label className="text-sm">年龄(≥18,0=不显示)<input className="field" data-testid="char-age" type="number" min={0} value={edit.age} onChange={(e) => setEdit({ ...edit, age: e.target.value })} /></label>
                 </div>
                 <div className="grid grid-cols-3 gap-2">
@@ -168,14 +214,14 @@ export default function Characters() {
                 {voices.map((v) => <option key={v.id} value={v.id}>{v.label}({v.gender === "male" ? "男" : "女"})</option>)}
               </select>
             </label>
-            <label className="block text-sm">照片 / 视频提示词(用户要照片或短片时,和用户的要求一起发给模型;参考图是头像)<textarea className="field h-16" value={edit.imagePrompt} onChange={(e) => setEdit({ ...edit, imagePrompt: e.target.value })} /></label>
+            <label className="block text-sm">照片 / 视频提示词(写清外貌,建议英文,不要写真人名字;生成形象图和用户要照片、短片时都会用到)<textarea className="field h-16" data-testid="char-image-prompt" placeholder="26 year old woman, long red hair, green eyes, denim jacket, seaside town" value={edit.imagePrompt} onChange={(e) => setEdit({ ...edit, imagePrompt: e.target.value })} /></label>
             <label className="block text-sm">标签(逗号分隔,内部使用)<input className="field" value={edit.tags.join(",")} onChange={(e) => setEdit({ ...edit, tags: e.target.value.split(",").map((s: string) => s.trim()).filter(Boolean) })} /></label>
             <div className="flex gap-6 text-sm">
               <label className="flex items-center gap-2"><input type="checkbox" checked={edit.isActive} onChange={(e) => setEdit({ ...edit, isActive: e.target.checked })} /> 上架</label>
               <label className="flex items-center gap-2"><input type="checkbox" data-testid="char-featured" checked={edit.featured} onChange={(e) => setEdit({ ...edit, featured: e.target.checked })} /> 🔥 热门(排在前面,Telegram Bot 欢迎页直接显示)</label>
             </div>
             {err && <p className="text-sm text-rose-600">{err}</p>}
-            <div className="flex gap-2"><button className="btn-dark" data-testid="save-char" onClick={save}>保存</button><button className="btn-line" onClick={() => { setEdit(null); setErr(""); }}>取消</button></div>
+            <div className="flex gap-2"><button className="btn-dark" data-testid="save-char" onClick={save}>保存</button><button className="btn-line" onClick={() => { setEdit(null); setErr(""); setImgErr(""); }}>取消</button></div>
           </div>
         </div>
       )}

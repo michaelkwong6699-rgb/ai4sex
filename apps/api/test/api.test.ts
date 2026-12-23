@@ -202,6 +202,26 @@ describe("大众情人 API", () => {
     r = await app.inject({ method: "POST", url: "/admin-api/upload-image", payload: { dataUrl: png } });
     expect(r.statusCode).toBe(401);
   });
+
+  it("后台生成形象图:能看到上游和单价,可预览或直接用上;要管理员权限;正式环境没接上游时拒绝,不拿占位图顶替", async () => {
+    const login = { method: "POST" as const, url: "/admin-api/login", payload: { email: "admin@t.io", password: "password1" } };
+    const aj = cookiesOf(await app.inject(login));
+    expect((await app.inject({ method: "GET", url: "/admin-api/portraits/status", cookies: aj })).json()).toEqual({ provider: "mock", model: "mock-image", live: false, usdPerImage: 0, ready: true });
+    const list = (await app.inject({ method: "GET", url: "/admin-api/characters", cookies: aj })).json().characters;
+    const mei = list.find((c: any) => c.slug === "mei");
+    let r = await app.inject({ method: "POST", url: "/admin-api/portraits", cookies: aj, payload: { imagePrompt: "a woman with red hair", age: 25 } });
+    expect(r.json().url).toMatch(/^\/media\//);
+    r = await app.inject({ method: "POST", url: `/admin-api/characters/${mei.id}/portrait`, cookies: aj });
+    expect(r.json().character.avatarUrl).toMatch(/^\/media\//);
+    expect((await app.inject({ method: "POST", url: `/admin-api/characters/${mei.id}/portrait` })).statusCode).toBe(401);
+    expect((await app.inject({ method: "POST", url: "/admin-api/portraits", payload: { imagePrompt: "a woman", age: 25 } })).statusCode).toBe(401);
+    const prod = await buildApp(core, { sessionSecret: "test-secret-test-secret-test-secret", production: true, paymentMode: "mock", mediaDir: path.join(os.tmpdir(), "ai4sex-api-test"), staticDir: path.resolve("static"), adminRequire2fa: false });
+    const pj = cookiesOf(await prod.inject(login));
+    expect((await prod.inject({ method: "GET", url: "/admin-api/portraits/status", cookies: pj })).json().ready).toBe(false);
+    r = await prod.inject({ method: "POST", url: `/admin-api/characters/${mei.id}/portrait`, cookies: pj });
+    expect([r.statusCode, r.json().error]).toEqual([503, "PORTRAIT_NOT_CONFIGURED"]);
+    await prod.close();
+  });
 });
 
 describe("大众情人:语音 / 照片 / 视频 API", () => {

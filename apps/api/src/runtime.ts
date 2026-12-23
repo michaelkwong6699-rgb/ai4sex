@@ -37,7 +37,7 @@ export async function createRuntime(opts: { here?: string } = {}) {
   const payments = paymentMode === "nowpayments"
     ? nowPayments({ apiKey: env.NOWPAYMENTS_API_KEY ?? "", sandbox: env.NOWPAYMENTS_SANDBOX !== "false", ipnUrl: `${apiPublicUrl}/api/webhooks/nowpayments`, webUrl })
     : mockPayments(webUrl);
-  const core = createCore({ db, chat: providers.chat, image: providers.image, video: providers.video, payments, mediaDir, mediaStore, mediaBaseUrl: "/media", tts: media.tts, avatar: media.avatar, staticDir, media: chatMedia, mailer: mailerFromEnv() });
+  const core = createCore({ db, chat: providers.chat, image: providers.image, portrait: providers.portrait, video: providers.video, payments, mediaDir, mediaStore, mediaBaseUrl: "/media", tts: media.tts, avatar: media.avatar, staticDir, media: chatMedia, mailer: mailerFromEnv() });
 
   await seed(core, { adminEmail: env.ADMIN_EMAIL ?? "admin@ai4sex.local", adminPassword: env.ADMIN_PASSWORD ?? "changeme123" });
 
@@ -114,6 +114,6 @@ export async function createRuntime(opts: { here?: string } = {}) {
   /** 跑一轮「快」任务(画布、回复、渲染、聊天视频) */
   const fastTicks = () => Promise.all([ticks.canvas(), ticks.attuneReply(), ticks.render(), ticks.chatVideo()]);
 
-  const summary = `支付模式:${paymentMode};上游:聊天=${providers.chat.name} 图片=${providers.image.name} 视频=${providers.video.name} 语音=${media.tts.name} 口型视频=${media.avatar.name} 聊天照片/视频=${chatMedia.live ? "fal.ai" : "mock"} 语音识别=${chatMedia.stt.name};媒体副本=${mediaStore.remote ? "Vercel Blob" : "本地"};Telegram Bot:${env.TELEGRAM_BOT_TOKEN ? "已开启" : "未设置 token"}${demo ? ";演示模式" : ""}`;
+  const summary = `支付模式:${paymentMode};上游:聊天=${providers.chat.name} 图片=${providers.image.name} 角色形象图=${providers.portrait.name} 视频=${providers.video.name} 语音=${media.tts.name} 口型视频=${media.avatar.name} 聊天照片/视频=${chatMedia.live ? "fal.ai" : "mock"} 语音识别=${chatMedia.stt.name};媒体副本=${mediaStore.remote ? "Vercel Blob" : "本地"};Telegram Bot:${env.TELEGRAM_BOT_TOKEN ? "已开启" : "未设置 token"}${demo ? ";演示模式" : ""}`;
   return { app, core, bot, ticks, fastTicks, summary };
 }

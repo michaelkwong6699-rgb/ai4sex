@@ -334,7 +334,8 @@ export async function buildApp(core: Core, cfg: ApiConfig) {
         const tok = await fetch("https://oauth2.googleapis.com/token", {
           method: "POST", signal: AbortSignal.timeout(15_000),
           body: new URLSearchParams({ code: q.code, client_id: cfg.google!.clientId, client_secret: cfg.google!.clientSecret, redirect_uri: `${webBase}/api/auth/google/callback`, grant_type: "authorization_code" }),
-        }).then((r) => r.json()) as { access_token?: string };
+        }).then((r) => r.json()) as { access_token?: string; error?: string };
+        if (!tok.access_token) req.log.warn({ googleError: tok.error }, "google token"); // 例如 redirect_uri_mismatch、invalid_client:客户端配置填错了
         if (!tok.access_token) return googleFail(reply, "GOOGLE_FAILED", next);
         const info = await fetch("https://openidconnect.googleapis.com/v1/userinfo", { headers: { authorization: `Bearer ${tok.access_token}` }, signal: AbortSignal.timeout(15_000) })
           .then((r) => r.json()) as { sub?: string; email?: string; email_verified?: boolean; name?: string; locale?: string };
@@ -909,6 +910,23 @@ export async function buildApp(core: Core, cfg: ApiConfig) {
   app.get("/admin-api/characters", async (req) => { await A(req); return { characters: await core.admin.listCharacters() }; });
   app.post("/admin-api/characters", async (req) => { const a = await requireAdmin(["ops"])(req); return { character: await core.admin.saveCharacter(a.id, charBody.parse(req.body), undefined, req.ip) }; });
   app.put("/admin-api/characters/:id", async (req) => { const a = await requireAdmin(["ops"])(req); return { character: await core.admin.saveCharacter(a.id, charBody.parse(req.body), (req.params as any).id, req.ip) }; });
+
+  // 角色形象图:每次调用生成一张(接了真实上游就会花钱)。正式环境没接上游时拒绝,免得把占位图换到线上
+  const portraitLimit = { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } };
+  const portraitsOn = !cfg.production || core.admin.portraitProvider.live;
+  const portraitReady = () => { if (!portraitsOn) throw new AppError("PORTRAIT_NOT_CONFIGURED", 503); };
+  app.get("/admin-api/portraits/status", async (req) => { await A(req); return { ...core.admin.portraitProvider, ready: portraitsOn }; });
+  app.post("/admin-api/portraits", portraitLimit, async (req) => {
+    await requireAdmin(["ops"])(req);
+    const body = z.object({ imagePrompt: z.string().max(1000), age: z.number().int().min(0).max(99) }).parse(req.body);
+    portraitReady();
+    return core.admin.previewPortrait(body);
+  });
+  app.post("/admin-api/characters/:id/portrait", portraitLimit, async (req) => {
+    const a = await requireAdmin(["ops"])(req);
+    portraitReady();
+    return { character: await core.admin.generatePortrait(a.id, (req.params as any).id, req.ip) };
+  });
 
   const pkgBody = z.object({ name: z.string().min(1), priceUsdCents: z.number().int().positive(), credits: z.number().int().min(0),
     tierGrant: z.enum(["silver", "gold", "diamond"]).nullable().optional(), tierDays: z.number().int().min(0).default(0), bonusCredits: z.number().int().min(0).default(0), starsPrice: z.number().int().min(0).default(0), isActive: z.boolean().default(true), sort: z.number().int().default(0) });

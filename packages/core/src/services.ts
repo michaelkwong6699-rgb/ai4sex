@@ -24,6 +24,7 @@ import { ProviderError, type ChatProvider, type ImageProvider } from "./provider
 import type { OrderStatus, PaymentProvider } from "./payments.js";
 import { normalizeLocale, pick } from "./i18n.js";
 import { cleanNickname, nicknameKey } from "./nickname.js";
+import { PORTRAIT_DAILY_LIMIT, portraitPrompt } from "./portrait.js";
 
 export class AppError extends Error {
   constructor(public code: string, public status = 400, public extra?: Record<string, unknown>) { super(code); }
@@ -48,6 +49,7 @@ export interface CoreDeps {
   db: DB;
   chat: ChatProvider;
   image: ImageProvider;
+  portrait?: ImageProvider; // 后台生成角色形象图(默认和 image 相同)
   video?: VideoProvider;
   payments: PaymentProvider;
   mediaDir: string;
@@ -71,6 +73,7 @@ export function createCore(deps: CoreDeps) {
   const { db } = deps;
   const ledger = createLedger(db);
   const settings = createSettings(db);
+  const portraits = deps.portrait ?? deps.image;
   const affiliate = createAffiliate(db, ledger, settings);
   const mediaStore: MediaStore = deps.mediaStore ?? mediaStoreFromEnv();
   const canvas = createCanvas(db, ledger, settings, {
@@ -1357,6 +1360,8 @@ export function createCore(deps: CoreDeps) {
         imagePrompt: input.imagePrompt ?? "", avatarUrl: input.avatarUrl ?? "", tags: input.tags ?? [], isActive: input.isActive ?? true, sort: input.sort ?? 0,
         categoryIds: catIds, age: input.age ?? 0, personality: input.personality ?? "", knowledge: input.knowledge ?? "", featured: input.featured ?? false, voiceId: input.voiceId ?? "",
       };
+      const [taken] = await db.select({ id: characters.id }).from(characters).where(eq(characters.slug, input.slug));
+      if (taken && taken.id !== id) throw new AppError("SLUG_TAKEN", 409);
       if (id) {
         const before = await chars.byId(id);
         const [c] = await db.update(characters).set(values).where(eq(characters.id, id)).returning();
@@ -1366,6 +1371,35 @@ export function createCore(deps: CoreDeps) {
       const [c] = await db.insert(characters).values(values).returning();
       await audit(adminId, "character.create", { type: "character", id: c!.id }, null, c, ip);
       return c;
+    },
+
+    // ----- 角色形象图(写实照片)-----
+    portraitProvider: { provider: portraits.name, model: portraits.model ?? "", live: portraits.name !== "mock", usdPerImage: portraits.usdPerImage ?? 0 },
+    /** 生成一张形象图,只返回地址,不改角色(后台编辑框里先预览,点保存才生效) */
+    async previewPortrait(input: { imagePrompt: string; age: number }) {
+      const prompt = portraitPrompt(input);
+      const [{ n } = { n: 0 }] = await db.select({ n: count() }).from(providerCalls)
+        .where(and(eq(providerCalls.feature, "character_portrait"), gte(providerCalls.createdAt, new Date(Date.now() - 86400_000))));
+      if (Number(n) >= PORTRAIT_DAILY_LIMIT) throw new AppError("PORTRAIT_DAILY_LIMIT", 429);
+      const requestId = `portrait:${crypto.randomUUID()}`, started = Date.now();
+      let r;
+      try { r = await portraits.image(prompt); }
+      catch (e) {
+        const kind = e instanceof ProviderError ? e.kind : "error";
+        await logProvider(requestId, "character_portrait", { provider: portraits.name, model: portraits.model ?? "-" }, kind, started, (e as Error).message);
+        throw new AppError(kind === "blocked" ? "CONTENT_BLOCKED" : kind === "timeout" ? "UPSTREAM_TIMEOUT" : "UPSTREAM_ERROR", 502);
+      }
+      await logProvider(requestId, "character_portrait", r, "ok", started);
+      return { url: (await saveMedia(r.data, r.mime)).url };
+    },
+    /** 按角色资料里的外貌描述生成形象图,直接换上(操作记录里留着旧图地址,可以填回去) */
+    async generatePortrait(adminId: string, id: string, ip?: string) {
+      const before = await chars.byId(id);
+      if (!before || before.ownerId) throw new AppError("CHARACTER_NOT_FOUND", 404);
+      const { url } = await adminSvc.previewPortrait(before);
+      const [c] = await db.update(characters).set({ avatarUrl: url }).where(eq(characters.id, id)).returning();
+      await audit(adminId, "character.portrait", { type: "character", id }, { avatarUrl: before.avatarUrl }, { avatarUrl: url }, ip);
+      return c!;
     },
 
     // ----- 角色分类 -----

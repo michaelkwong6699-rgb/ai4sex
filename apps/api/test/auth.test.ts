@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
 import os from "node:os";
 import path from "node:path";
 import { eq } from "drizzle-orm";
@@ -268,6 +268,74 @@ describe("Google 登录", () => {
   it("state 不对 → 拒绝(防 CSRF)", async () => {
     const r = await app.inject({ method: "GET", url: "/api/auth/google/callback?state=forged&mock_email=x@gmail.com" });
     expect(r.headers.location).toContain("error=GOOGLE_STATE_INVALID");
+  });
+});
+
+/** 正式环境的 Google 登录(配置了客户端 ID / 密钥)。不连真 Google:只替换 fetch */
+describe("Google 登录:正式环境", () => {
+  let live: Awaited<ReturnType<typeof buildApp>>;
+  beforeAll(async () => {
+    live = await buildApp(core, { sessionSecret: "test-secret-test-secret-test-secret", paymentMode: "mock", mediaDir: path.join(os.tmpdir(), "ai4sex-auth-test"), staticDir: path.resolve("static"), adminRequire2fa: false,
+      webUrl: "https://web.test/", production: true, demo: true, google: { clientId: "cid", clientSecret: "csecret" } });
+  });
+  afterAll(async () => { await live.close(); });
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  const google = (profile: Record<string, unknown>, token: Record<string, unknown> = { access_token: "at" }) => {
+    const sent: { url: string; body?: URLSearchParams }[] = [];
+    vi.stubGlobal("fetch", async (url: any, init: any) => {
+      sent.push({ url: String(url), body: init?.body });
+      return new Response(JSON.stringify(String(url).includes("/token") ? token : profile));
+    });
+    return sent;
+  };
+  async function login(o: { aged?: boolean; query?: string } = {}) {
+    const headers = { "cf-connecting-ip": nextIp() };
+    const jar = o.aged === false ? {} : await gate();
+    const go = await live.inject({ method: "GET", url: "/api/auth/google?next=/me", cookies: jar, headers });
+    const to = new URL(go.headers.location as string);
+    const back = await live.inject({ method: "GET", url: `/api/auth/google/callback?state=${to.searchParams.get("state")}&${o.query ?? "code=c1"}`, cookies: { ...jar, ...cookiesOf(go) }, headers });
+    return { to, back };
+  }
+
+  it("配置好以后网站显示 Google 按钮", async () => {
+    expect((await live.inject({ method: "GET", url: "/api/config" })).json().auth.google).toBe(true);
+  });
+
+  it("新用户:去 Google 选账号 → 回来直接建号登录,不发验证码邮件", async () => {
+    const mails = mailer.outbox!.length;
+    const sent = google({ sub: "g-1", email: "Nina@Gmail.com", email_verified: true, name: "Nina Real", locale: "es" });
+    const { to, back } = await login();
+    expect(to.origin + to.pathname).toBe("https://accounts.google.com/o/oauth2/v2/auth");
+    expect(Object.fromEntries(to.searchParams)).toMatchObject({ client_id: "cid", redirect_uri: "https://web.test/api/auth/google/callback", response_type: "code", scope: "openid email profile" });
+    expect(Object.fromEntries(sent[0]!.body!)).toMatchObject({ code: "c1", client_id: "cid", client_secret: "csecret", redirect_uri: "https://web.test/api/auth/google/callback", grant_type: "authorization_code" });
+    expect(back.headers.location).toBe("https://web.test/me");
+    const sid = back.cookies.find((c) => c.name === "sid")!;
+    expect(sid).toMatchObject({ httpOnly: true, secure: true });
+    expect((await live.inject({ method: "GET", url: "/api/me", cookies: { sid: sid.value } })).json().user.email).toBe("nina@gmail.com");
+    expect(mailer.outbox!.length).toBe(mails);
+    const { user } = await profileOf("nina@gmail.com");
+    expect(user.emailVerifiedAt).toBeTruthy();
+    expect(user.nickname).toBeNull();
+  });
+
+  it("再次登录是同一个账号,哪怕在 Google 那边改了邮箱", async () => {
+    const before = await profileOf("nina@gmail.com");
+    google({ sub: "g-1", email: "nina.new@gmail.com", email_verified: true });
+    const { back } = await login();
+    const me = await live.inject({ method: "GET", url: "/api/me", cookies: cookiesOf(back) });
+    expect(me.json().user.id).toBe(before.user.id);
+  });
+
+  it("取消、Google 报错、邮箱没被 Google 确认、没做 18+ 确认:都回登录页提示,不建号", async () => {
+    google({ sub: "g-2", email: "no@gmail.com", email_verified: false });
+    expect((await login()).back.headers.location).toContain("error=GOOGLE_EMAIL_UNVERIFIED");
+    google({ sub: "g-2", email: "no@gmail.com", email_verified: true });
+    expect((await login({ aged: false })).back.headers.location).toContain("error=AGE_GATE_REQUIRED");
+    expect((await login({ query: "error=access_denied" })).back.headers.location).toContain("error=GOOGLE_CANCELLED");
+    google({}, { error: "redirect_uri_mismatch" });
+    expect((await login()).back.headers.location).toContain("error=GOOGLE_FAILED");
+    expect(await core.db.select().from(schema.users).where(eq(schema.users.email, "no@gmail.com"))).toHaveLength(0);
   });
 });
 

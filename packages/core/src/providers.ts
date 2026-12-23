@@ -49,7 +49,7 @@ export interface ChatResult { text: string; provider: string; model: string; cos
 export interface ImageResult { data: Buffer; mime: string; provider: string; model: string; costUsdMicros: number }
 
 export interface ChatProvider { name: string; chat(input: ChatInput): Promise<ChatResult> }
-export interface ImageProvider { name: string; image(prompt: string): Promise<ImageResult> }
+export interface ImageProvider { name: string; model?: string; /** 一张图的美元价(只用于后台显示) */ usdPerImage?: number; image(prompt: string): Promise<ImageResult> }
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const placeholderDir = () => process.env.PLACEHOLDER_DIR ?? path.resolve(here, "../assets/placeholders");
@@ -92,7 +92,7 @@ export const mockChat: ChatProvider = {
 };
 
 export const mockImage: ImageProvider = {
-  name: "mock",
+  name: "mock", model: "mock-image", usdPerImage: 0,
   async image(prompt) {
     mockFailure(prompt);
     const files = fs.readdirSync(placeholderDir()).filter((f) => f.endsWith(".png"));
@@ -147,7 +147,7 @@ export function minimaxChat(key: string, model = process.env.MINIMAX_CHAT_MODEL 
 export function minimaxImage(key: string, model = process.env.MINIMAX_IMAGE_MODEL ?? "image-01"): ImageProvider {
   const base = process.env.MINIMAX_BASE_URL ?? "https://api.minimax.io";
   return {
-    name: "minimax",
+    name: "minimax", model, usdPerImage: 0.03,
     async image(prompt) {
       const json = await postJson(`${base}/v1/image_generation`, key, {
         model, prompt, aspect_ratio: "3:4", response_format: "base64", n: 1,
@@ -159,11 +159,12 @@ export function minimaxImage(key: string, model = process.env.MINIMAX_IMAGE_MODE
   };
 }
 
-export function providersFromEnv(env = process.env): { chat: ChatProvider; image: ImageProvider; video: VideoProvider } {
+/** portrait = 后台生成角色形象图用的上游,和用户能用到的 image 分开配置:只开形象图,用户作图就不会花上游的钱 */
+export function providersFromEnv(env = process.env): { chat: ChatProvider; image: ImageProvider; portrait: ImageProvider; video: VideoProvider } {
   const key = env.MINIMAX_API_KEY;
   const chat = env.PROVIDER_CHAT === "minimax" && key ? minimaxChat(key) : mockChat;
-  const image = env.PROVIDER_IMAGE === "minimax" && key ? minimaxImage(key) : mockImage;
-  return { chat, image, video: videoProviderFromEnv(env) };
+  const pickImage = (name?: string) => (name === "minimax" && key ? minimaxImage(key) : mockImage);
+  return { chat, image: pickImage(env.PROVIDER_IMAGE), portrait: pickImage(env.PROVIDER_PORTRAIT), video: videoProviderFromEnv(env) };
 }
 
 // ---------- 视频(异步任务:提交 → 轮询)----------

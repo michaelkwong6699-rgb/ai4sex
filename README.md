@@ -214,7 +214,7 @@ pnpm dev              # 同时启动 API(4000)、网站(3000)、后台(3001)
 | 要做的事 | .env 设置 |
 |---|---|
 | MiniMax 聊天 | `PROVIDER_CHAT=minimax`、`MINIMAX_API_KEY=…` |
-| MiniMax 出图 | `PROVIDER_IMAGE=minimax` |
+| MiniMax 出图 | `PROVIDER_IMAGE=minimax`(用户作图);`PROVIDER_PORTRAIT=minimax`(只有后台生成角色形象图) |
 | MiniMax 图生视频 | `PROVIDER_VIDEO=minimax`(注意:单次时长受模型限制,15–30 秒需换支持长视频的模型) |
 | AI 合成语音(直播) | `PROVIDER_TTS=minimax`(用同一个 `MINIMAX_API_KEY`);音色 id 在后台"语音与数字人视频 → 音色列表"核对 / 增加 |
 | 数字人口型视频(直播) | `PROVIDER_AVATAR_VIDEO=fal`、`FAL_KEY=…`;默认模型 OmniHuman v1.5(约 $0.14/秒),想省钱可设 `FAL_AVATAR_MODEL=fal-ai/flashtalk`(约 $0.02/秒);上线后建议设 `API_PUBLIC_URL` |
