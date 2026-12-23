@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { api, LOCALES, LOCALE_LABEL } from "@/lib/api";
+import { HostLook } from "./HostLook";
 
 const RS: Record<string, string> = { queued: "排队中", tts: "合成语音中", video: "生成视频中", done: "完成", failed: "失败", missing: "未排队", browser: "浏览器朗读" };
 const RS_COLOR: Record<string, string> = { done: "bg-emerald-100 text-emerald-800", failed: "bg-rose-100 text-rose-800", video: "bg-violet-100 text-violet-800", tts: "bg-sky-100 text-sky-800" };
@@ -21,6 +22,7 @@ export function RenderStatus({ hostId }: { hostId: string }) {
     <div className="space-y-2 rounded border border-gray-200 p-3" data-testid="render-status">
       <div className="flex items-center justify-between"><span className="font-medium">渲染进度 · {r.mode === "video" ? "语音 + 口型视频" : r.mode === "tts" ? "仅语音" : "浏览器朗读"}</span>
         <span className="text-xs text-gray-500">语音 {r.ttsProvider} · 视频 {r.videoProvider}</span></div>
+      {r.mode === "browser" && r.ttsProvider.startsWith("mock/") && <p className="text-xs text-amber-700">还没接上真实的语音和口型视频服务:现在由观众的浏览器朗读,画面是形象图加简单动画。</p>}
       {r.segments.map((s: any) => (
         <div key={s.index} className="flex flex-wrap items-center gap-2 text-xs">
           <span className={`rounded px-1.5 py-0.5 ${RS_COLOR[s.status] ?? "bg-gray-100"}`}>{RS[s.status] ?? s.status}</span>
@@ -57,7 +59,7 @@ export function HostEditor({ edit, setEdit, lib, onSave, err }: any) {
           <label>回复语言<select className="field" value={edit.replyLanguage} onChange={(e) => set("replyLanguage", e.target.value)}><option value="auto">跟随观众</option>{LOCALES.map((l) => <option key={l} value={l}>{LOCALE_LABEL[l]}</option>)}</select></label>
           <label>场景<select className="field" value={edit.sceneKey} onChange={(e) => set("sceneKey", e.target.value)}>{lib.scenes.map((s: any) => <option key={s.key} value={s.key}>{s.labels["zh-CN"]}</option>)}</select></label>
         </div>
-        <label className="block">形象图片地址(建议 3:4 半身像;可用角色画布生成后复制地址)<input className="field" value={edit.avatarUrl} onChange={(e) => set("avatarUrl", e.target.value)} /></label>
+        <HostLook avatarUrl={edit.avatarUrl} setAvatar={(url) => setEdit((e: any) => (e && e.id === edit.id ? { ...e, avatarUrl: url } : e))} />
         <div className="grid grid-cols-2 gap-2">
           <label>声音与画面<select className="field" value={edit.renderMode ?? "video"} onChange={(e) => set("renderMode", e.target.value)} data-testid="host-render-mode">
             <option value="video">AI 语音 + 数字人口型视频</option><option value="tts">只用 AI 语音(形象做动态动画)</option><option value="browser">浏览器朗读(不生成)</option></select></label>

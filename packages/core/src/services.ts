@@ -4,7 +4,7 @@ import path from "node:path";
 import { and, asc, desc, eq, gte, ilike, inArray, isNull, lt, or, sql, count, isNotNull, type SQL } from "drizzle-orm";
 import type { DB } from "./db/client.js";
 import {
-  admins, affiliateProfiles, affiliateLedger, commissions, withdrawals, ageConfirmations, announcementAcks, announcements, auditLogs, canvasCreations, characters, characterCategories, conversations, emailCodes,
+  admins, affiliateProfiles, affiliateLedger, commissions, withdrawals, ageConfirmations, announcementAcks, announcements, attuneHosts, auditLogs, canvasCreations, characters, characterCategories, conversations, emailCodes,
   creditPackages, holds, ledgerEntries, linkCodes, messages, orders, paymentEvents, providerCalls, users,
 } from "./db/schema.js";
 import { createLedger, InsufficientCreditsError } from "./ledger.js";
@@ -64,6 +64,7 @@ export interface CoreDeps {
   tts?: TtsProvider;
   avatar?: AvatarVideoProvider;
   staticDir?: string; // /static/ 对应的本地目录(数字人形象图)
+  renderLive?: { voice: boolean; video: boolean }; // 直播的语音 / 口型视频有没有接真实服务(默认当作有)
   comingSoon?: ComingSoon; // 对外显示「即将开放」的功能(默认全部可用)
   media?: MediaRouter; // 大众情人聊天的照片 / 视频 / 语音识别(默认模拟)
   mailer?: Mailer; // 发验证码邮件(默认模拟,存在内存发件箱)
@@ -96,7 +97,7 @@ export function createCore(deps: CoreDeps) {
     return null;
   };
   const render = createRenderer(db, ledger, settings, {
-    tts: deps.tts ?? mockTts, avatar: deps.avatar ?? mockAvatarVideo, saveMedia: (data, mime) => saveMedia(data, mime), resolveLocal, hydrate: (file) => mediaStore.hydrate(file),
+    tts: deps.tts ?? mockTts, avatar: deps.avatar ?? mockAvatarVideo, live: deps.renderLive, saveMedia: (data, mime) => saveMedia(data, mime), resolveLocal, hydrate: (file) => mediaStore.hydrate(file),
   });
   const attune = createAttune(db, ledger, settings, {
     render, chat: deps.chat, userTier: (uid) => canvas.userTier(uid),
@@ -1329,6 +1330,13 @@ export function createCore(deps: CoreDeps) {
     await db.insert(auditLogs).values({ adminId, action, targetType: target?.type, targetId: target?.id, before: before ?? null, after: after ?? null, ip });
   };
 
+  /** 官方数字人和大众情人的角色是同一张脸:角色换了形象图,正在用旧图的官方数字人一起换(用户自己的主播不动) */
+  async function hostsFollowLook(from: string, to: string) {
+    if (!from || !to || from === to) return;
+    const hosts = await db.update(attuneHosts).set({ avatarUrl: to }).where(and(eq(attuneHosts.avatarUrl, from), isNull(attuneHosts.ownerId))).returning();
+    for (const h of hosts) await render.ensureHost(h);
+  }
+
   const adminSvc = {
     async login(email: string, password: string) {
       const [a] = await db.select().from(admins).where(eq(admins.email, email.trim().toLowerCase()));
@@ -1488,6 +1496,7 @@ export function createCore(deps: CoreDeps) {
         const before = await chars.byId(id);
         const [c] = await db.update(characters).set(values).where(eq(characters.id, id)).returning();
         await audit(adminId, "character.update", { type: "character", id }, before, c, ip);
+        if (before && !before.ownerId) await hostsFollowLook(before.avatarUrl, values.avatarUrl);
         return c;
       }
       const [c] = await db.insert(characters).values(values).returning();
@@ -1521,6 +1530,7 @@ export function createCore(deps: CoreDeps) {
       const { url } = await adminSvc.previewPortrait(before);
       const [c] = await db.update(characters).set({ avatarUrl: url }).where(eq(characters.id, id)).returning();
       await audit(adminId, "character.portrait", { type: "character", id }, { avatarUrl: before.avatarUrl }, { avatarUrl: url }, ip);
+      await hostsFollowLook(before.avatarUrl, url);
       return c!;
     },
 

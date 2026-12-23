@@ -25,12 +25,15 @@ type Render = typeof attuneRenders.$inferSelect;
 
 export function createRenderer(db: DB, ledger: Ledger, settings: Settings, deps: {
   tts: TtsProvider; avatar: AvatarVideoProvider;
+  /** 语音 / 口型视频有没有接真实服务(默认当作有)。没接的不把占位的假声音、假视频给观众,也不收费 */
+  live?: { voice: boolean; video: boolean };
   saveMedia: (data: Buffer, mime: string) => Promise<{ url: string; file: string }>;
   resolveLocal: (url: string) => string | null;
   /** 本机没有这个文件时,从远程副本取回来;返回最后有没有 */
   hydrate?: (file: string) => Promise<boolean>;
 }) {
   const cfg = () => settings.get("render");
+  const live = deps.live ?? { voice: true, video: true };
   const versions = new Map<string, number>(); // hostId → 渲染进度版本号(观众端据此刷新直播间)
   const bump = (hostId: string) => versions.set(hostId, (versions.get(hostId) ?? 0) + 1);
 
@@ -40,7 +43,8 @@ export function createRenderer(db: DB, ledger: Ledger, settings: Settings, deps:
     return crypto.createHash("sha256").update([h.id, text, h.language, voiceOf(h), speedOf(h), h.avatarUrl, deps.tts.name, deps.avatar.name].join("|")).digest("hex");
   }
   function modeOf(h: Host, c: Awaited<ReturnType<typeof cfg>>) {
-    if (!c.enabled) return "browser";
+    if (!c.enabled || !live.voice) return "browser";
+    if (h.renderMode === "video" && !live.video) return "tts";
     if (h.ownerId && h.renderMode === "video" && !c.allowUserVideo) return "tts";
     return h.renderMode;
   }
@@ -253,7 +257,7 @@ export function createRenderer(db: DB, ledger: Ledger, settings: Settings, deps:
     /** 后台任务:每次最多推进 concurrency 个排队任务 + 查询进行中的视频 */
     async tick() {
       const c = await cfg();
-      if (!c.enabled) return;
+      if (!c.enabled || !live.voice) return;
       for (const row of await db.select().from(attuneRenders).where(eq(attuneRenders.status, "video")).limit(50)) {
         try { await pollVideo(row); } catch (e) { console.error("[render] poll", e); }
       }
@@ -272,7 +276,7 @@ export function createRenderer(db: DB, ledger: Ledger, settings: Settings, deps:
             if (!u) continue;
             row = u;
           }
-          if (row.wantVideo && !row.videoUrl) await startVideo(row);
+          if (row.wantVideo && !row.videoUrl && live.video) await startVideo(row);
           else { await db.update(attuneRenders).set({ status: "done", updatedAt: new Date() }).where(eq(attuneRenders.id, row.id)); bump(row.hostId); }
         } catch (e) {
           console.error("[render] tick", e);
