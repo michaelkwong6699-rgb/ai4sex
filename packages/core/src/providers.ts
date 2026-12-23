@@ -48,7 +48,12 @@ export interface ChatInput {
 export interface ChatResult { text: string; provider: string; model: string; costUsdMicros: number }
 export interface ImageResult { data: Buffer; mime: string; provider: string; model: string; costUsdMicros: number }
 
-export interface ChatProvider { name: string; chat(input: ChatInput): Promise<ChatResult> }
+export interface ChatProvider {
+  name: string;
+  chat(input: ChatInput): Promise<ChatResult>;
+  /** 不带角色的一次性文字任务(例如把用户的要求改写成出图提示词)。没有这个能力的上游不用实现 */
+  complete?(system: string, text: string): Promise<ChatResult>;
+}
 /** 一个可选的出图模型。usd = 上游一张图的美元价 */
 export interface ImageModelInfo { key: string; label: string; usd: number }
 export interface ImageProvider { name: string; model?: string; /** 一张图的美元价(只用于后台显示) */ usdPerImage?: number; /** 有多个模型可选时:按优先顺序排,第一个是默认 */ models?: ImageModelInfo[]; image(prompt: string, model?: string): Promise<ImageResult> }

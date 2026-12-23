@@ -28,6 +28,7 @@ import { PAY_COINS } from "./pay-coins.js";
 import { normalizeLocale, pick } from "./i18n.js";
 import { cleanNickname, nicknameKey } from "./nickname.js";
 import { PORTRAIT_DAILY_LIMIT, portraitPrompt } from "./portrait.js";
+import { photoScene } from "./photo-prompt.js";
 
 export class AppError extends Error {
   constructor(public code: string, public status = 400, public extra?: Record<string, unknown>) { super(code); }
@@ -753,7 +754,9 @@ export function createCore(deps: CoreDeps) {
       const [found] = await db.select().from(conversations).where(and(eq(conversations.userId, userId), eq(conversations.characterId, characterId)));
       if (!found) return [];
       const { conv } = await freshen(found);
-      const rows = await db.select().from(messages).where(and(eq(messages.conversationId, conv.id), isNull(messages.archivedAt))).orderBy(desc(messages.createdAt)).limit(limit);
+      const rows = await db.select().from(messages).where(and(eq(messages.conversationId, conv.id), isNull(messages.archivedAt)))
+        // 一问一答是同时写入的,时间完全相同:再按 role 排,保证用户的话在前(这里是倒着取,所以 assistant 先)
+        .orderBy(desc(messages.createdAt), asc(messages.role)).limit(limit);
       return rows.reverse();
     },
     /** 和某个角色的记忆状态(聊天页倒计时用) */
@@ -942,7 +945,16 @@ export function createCore(deps: CoreDeps) {
       const again = await replied(conv.id, input.requestId);
       if (again) return { intimacyUp: null, memoryReset: false, message: again.message, file: resolveLocal(again.message.mediaUrl ?? "")!, balance: await ledger.balance(u.id), price: 0 };
       const extra = (input.prompt ?? "").trim().slice(0, 300);
-      const prompt = `${c.imagePrompt || `${c.name}, portrait photo`}${extra ? `. ${extra}` : ""}. ${own ? "" : "Same person as the reference photo, consistent face. "}Adult (18+). Photorealistic.`;
+      // 改写提示词也要花上游的钱:余额不够付这张图就不改写
+      if (extra && (await ledger.balance(u.id)).total < queue[0]!.credits) throw new AppError("INSUFFICIENT_CREDITS", 402);
+      const promptId = `${input.requestId}:prompt`, promptStarted = Date.now();
+      const kindOf = (e: unknown) => (e instanceof ProviderError ? e.kind : "error");
+      const scene = await photoScene({
+        look: c.imagePrompt || `${c.name}, portrait photo`, request: extra, chat: deps.chat,
+        onResult: (r) => logProvider(promptId, "photo_prompt", r, "ok", promptStarted),
+        onFail: (e) => logProvider(promptId, "photo_prompt", { provider: deps.chat.name, model: "-" }, kindOf(e), promptStarted, (e as Error).message),
+      }).catch((e) => { throw e instanceof ProviderError && e.kind === "blocked" ? new AppError("CONTENT_BLOCKED", 502) : e; });
+      const prompt = `${scene}. ${own ? "" : "Same person as the reference photo, consistent face. "}Adult (18+). Photorealistic.`;
       const ref = own ? null : await refImageOf(c);
       const shoot = (m: (typeof queue)[number], id: string) => runPaid({
         userId: u.id, requestId: id, feature: `photo_${m.key}`, price: m.credits,

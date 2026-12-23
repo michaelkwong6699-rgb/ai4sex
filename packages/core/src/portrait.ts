@@ -11,11 +11,13 @@ const UNDERAGE = [
   /(?<!\d)(1[0-7]|\d)\s*[岁歲]/,
 ];
 
+export const mentionsMinor = (text: string) => UNDERAGE.some((re) => re.test(text));
+
 /** 角色的外貌描述 → 写实形象照提示词 */
 export function portraitPrompt(c: { imagePrompt: string; age: number }) {
   const look = c.imagePrompt.trim();
   if (!look) throw new AppError("IMAGE_PROMPT_REQUIRED");
-  if ((c.age > 0 && c.age < 18) || UNDERAGE.some((re) => re.test(look))) throw new AppError("AGE_UNDER_18");
+  if ((c.age > 0 && c.age < 18) || mentionsMinor(look)) throw new AppError("AGE_UNDER_18");
   return `Photorealistic portrait photograph. ${look}. ${c.age ? `An adult, ${c.age} years old` : "An adult in their mid twenties"}, fully clothed. `
     + "Exactly one person, upper body, looking at the camera, natural skin texture, realistic hair, soft natural light, 85mm lens, shallow depth of field, vertical 3:4 framing. No text, no logo.";
 }
