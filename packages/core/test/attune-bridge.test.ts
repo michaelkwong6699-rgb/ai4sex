@@ -104,4 +104,36 @@ describe("知音嵌入版桥接", () => {
     expect((await B().gift({ fromUserId: fan.id, toUserId: null, credits: 10, giftName: "🌹", roomId: "official", idem: "gift-0004" })).coinsMilli).toBe(0);
     expect(await bal(fan.id)).toBe(b0 - 10);
   });
+
+  it("重复提交:只扣一次,并说明是新扣、之前已成功,还是已经退过", async () => {
+    const u = await user(10);
+    const b0 = await bal(u.id);
+    const charge = (idem: string, delta = -20) => B().ledgerOp({ userId: u.id, delta, reason: "video_job", idem });
+    expect(await charge("job:r1")).toEqual({ ok: true, charged: 20, replayed: false, status: "held" });
+    expect(await charge("job:r1")).toEqual({ ok: true, charged: 20, replayed: true, status: "held" });
+    await B().autoConfirm(Date.now() + 3 * 3600_000);
+    expect(await charge("job:r1")).toMatchObject({ replayed: true, status: "confirmed" });
+    expect(await charge("job:r1", -21)).toEqual({ ok: false, duplicate: true }); // 同一个号、不同金额 = 冲突
+    await B().ledgerOp({ userId: u.id, delta: 20, reason: "refund", idem: "refund:job:r1" });
+    expect(await charge("job:r1")).toMatchObject({ replayed: true, status: "refunded" }); // 没有再扣,知音不能当成已付款
+    expect(await bal(u.id)).toBe(b0);
+  });
+
+  it("开播费退回后重放同一分钟:不报错,说明已退", async () => {
+    const u = await user(10);
+    const minute = () => B().ledgerOp({ userId: u.id, delta: -10, reason: "live_minute", idem: "live:r9:1700:0" });
+    expect(await minute()).toMatchObject({ replayed: false, status: "confirmed" });
+    expect(await minute()).toMatchObject({ replayed: true, status: "confirmed" });
+    await B().ledgerOp({ userId: u.id, delta: 10, reason: "refund", idem: "refund:live:r9:1700:u0" });
+    expect(await minute()).toMatchObject({ replayed: true, status: "refunded" });
+  });
+
+  it("打赏重放:只扣一次,并标明是重放", async () => {
+    const fan = await user(10);
+    const b0 = await bal(fan.id);
+    const gift = () => B().gift({ fromUserId: fan.id, toUserId: null, credits: 10, giftName: "🌹", roomId: "r1", idem: "gift-again-1" });
+    expect(await gift()).toMatchObject({ ok: true, replayed: false });
+    expect(await gift()).toMatchObject({ ok: true, replayed: true });
+    expect(await bal(fan.id)).toBe(b0 - 10);
+  });
 });

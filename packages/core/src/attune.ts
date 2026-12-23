@@ -272,8 +272,9 @@ export function createAttune(db: DB, ledger: Ledger, settings: Settings, deps: {
       if (!Number.isInteger(input.credits) || input.credits <= 0) throw new AttuneError("INVALID_GIFT", 400);
       if (input.toUserId && input.toUserId === input.fromUserId) throw new AttuneError("SELF_GIFT_NOT_ALLOWED", 403);
       const rid = `attune:gift:${input.requestId}`;
+      let fresh: boolean;
       try {
-        await ledger.hold(input.fromUserId, input.credits, rid, "attune_gift", { purchasedOnly: c.giftsPurchasedOnly });
+        ({ fresh } = await ledger.hold(input.fromUserId, input.credits, rid, "attune_gift", { purchasedOnly: c.giftsPurchasedOnly }));
       } catch (e) {
         if (e instanceof InsufficientCreditsError) throw new AttuneError(c.giftsPurchasedOnly ? "INSUFFICIENT_PURCHASED_CREDITS" : "INSUFFICIENT_CREDITS", 402, { needed: e.needed, available: e.available });
         if ((e as Error).message === "REQUEST_ID_CONFLICT") throw new AttuneError("DUPLICATE", 409);
@@ -289,7 +290,7 @@ export function createAttune(db: DB, ledger: Ledger, settings: Settings, deps: {
           meta: { engine: "embedded", gift: input.giftName.slice(0, 60), credits: input.credits, feePct: c.platformFeePct, fromUser: input.fromUserId },
         }).onConflictDoNothing();
       }
-      return { ok: true, coinsMilli, balance: (await ledger.balance(input.fromUserId)).total };
+      return { ok: true, coinsMilli, balance: (await ledger.balance(input.fromUserId)).total, replayed: !fresh };
     },
 
     // ================= 主播创作者(前台)=================

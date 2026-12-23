@@ -14,14 +14,22 @@ export interface EmbedInfo {
   rooms: { id: string; name: string; character: string; image: string; lang: string; viewers: number; official: boolean; watchPath: string }[];
 }
 
+const WAKE_RETRY_MS = 10_000;
+
 export function useEmbed(poll = 0) {
   const [e, setE] = useState<EmbedInfo | null>(null);
   useEffect(() => {
-    const load = () => api<EmbedInfo>("/api/attune/embed").then(setE).catch(() => setE({ engine: "builtin" } as EmbedInfo));
-    load();
-    if (!poll) return;
-    const id = setInterval(load, poll);
-    return () => clearInterval(id);
+    let id: ReturnType<typeof setTimeout> | undefined, gone = false;
+    const load = async () => {
+      const next = await api<EmbedInfo>("/api/attune/embed").catch(() => ({ engine: "builtin" }) as EmbedInfo);
+      if (gone) return;
+      setE(next);
+      // 知音没人用时会休眠,第一次请求可能来不及回应:连不上就每 10 秒再试,醒来后按钮自动恢复
+      const wait = next.engine === "embedded" && !next.online ? Math.min(poll || WAKE_RETRY_MS, WAKE_RETRY_MS) : poll;
+      if (wait) id = setTimeout(load, wait);
+    };
+    void load();
+    return () => { gone = true; clearTimeout(id); };
   }, [poll]);
   return e;
 }
@@ -53,10 +61,12 @@ export function AttuneWorkspace({ e }: { e: EmbedInfo }) {
           <p className="text-sm text-white/60">{t("ae_ws_sub")}</p>
         </div>
         {me
-          ? <a className="btn-primary" href={ssoHref("/app")} data-testid="ae-open">{t("ae_open")} →</a>
+          ? e.online
+            ? <a className="btn-primary" href={ssoHref("/app")} data-testid="ae-open">{t("ae_open")} →</a>
+            : <button type="button" className="btn-primary" disabled aria-describedby="ae-offline" data-testid="ae-open">{t("ae_open")}</button>
           : <Link className="btn-primary" href={`/login?next=${encodeURIComponent("/live")}`}>{t("nav_login")}</Link>}
       </div>
-      {!e.online && <p className="rounded-lg bg-amber-500/15 p-2 text-xs text-amber-200">{t("ae_offline")}</p>}
+      {!e.online && <p id="ae-offline" className="rounded-lg bg-amber-500/15 p-2 text-xs text-amber-200">{t("ae_offline")}</p>}
       <div className="grid gap-2 sm:grid-cols-2">
         {FEATURES.map((f) => {
           const on = !!a?.features?.[f.key];
@@ -69,7 +79,7 @@ export function AttuneWorkspace({ e }: { e: EmbedInfo }) {
                 <div className="text-xs text-white/60">{t(`ae_f_${f.key}_d` as DictKey)}</div>
                 {!on && need !== "off" && <div className="mt-1 text-xs text-amber-200/90">{t("ae_need", { tier: "" })}<TierName k={need} /></div>}
               </div>
-              {on && me && <a className="text-xs underline" href={ssoHref(f.to)}>{t("ae_go")}</a>}
+              {on && me && e.online && <a className="text-xs underline" href={ssoHref(f.to)}>{t("ae_go")}</a>}
             </div>
           );
         })}

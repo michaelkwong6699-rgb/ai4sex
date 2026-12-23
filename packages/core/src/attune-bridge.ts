@@ -101,15 +101,18 @@ export function createAttuneBridge(db: DB, ledger: Ledger, settings: Settings, d
         amount = await deps.attune.unitCredits();
         requestId = rid(`live:${m?.[1] ?? "room"}:${m?.[2] ?? "0"}:u${minute / a.billingUnitMinutes}`);
       }
+      let h: Awaited<ReturnType<Ledger["hold"]>>;
       try {
-        await ledger.hold(input.userId, amount, requestId, `attune_${reason}`);
+        h = await ledger.hold(input.userId, amount, requestId, `attune_${reason}`);
       } catch (e) {
         if (e instanceof InsufficientCreditsError) throw new BridgeError("insufficient_credits", 402);
         if ((e as Error).message === "REQUEST_ID_CONFLICT") return { ok: false, duplicate: true };
         throw e;
       }
-      if (reason === "live_minute") await ledger.confirm(requestId); // 开播费按单位直接确认
-      return { ok: true, charged: amount };
+      let status = h.status;
+      if (reason === "live_minute" && status === "held") status = (await ledger.confirm(requestId)).status; // 开播费按单位直接确认
+      // replayed = 这个号之前已经处理过,这次没有再扣;status = refunded 说明那笔已经退了,知音不能当成已付款
+      return { ok: true, charged: amount, replayed: !h.fresh, status };
     }
     if (reason === "refund") {
       const orig = String(input.idem || "").replace(/^refund:/, "");

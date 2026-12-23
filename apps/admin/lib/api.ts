@@ -21,6 +21,7 @@ export const rid = () => crypto.randomUUID();
 export const LOCALES = ["en", "es", "ar", "hi", "ja", "ko", "zh-CN", "zh-TW"] as const;
 export const LOCALE_LABEL: Record<string, string> = { en: "英语", es: "西班牙语", ar: "阿拉伯语", hi: "印地语", ja: "日语", ko: "韩语", "zh-CN": "简体中文", "zh-TW": "繁体中文" };
 export const ERR_CN: Record<string, string> = {
+  INVALID_URL: "地址不对:要以 https:// 开头,不能带用户名和密码", SECRET_REQUIRED: "换了地址,请重新填一次连接密钥",
   WRONG_PASSWORD: "登录密码不对,没有保存", CONTRACT_ADDRESS: "这是代币合约地址,不是收款地址,转进去的钱找不回来。请到钱包或交易所的「充值 / 收款」里复制你自己的地址",
   PAYMENT_NOT_CONFIGURED: "支付服务的密钥还没有配置好", PAYMENT_UNAVAILABLE: "连不上支付服务,请检查密钥是否正确,或稍后再试",
   REMIND_TOO_EARLY: "提醒时间必须短于记忆保留期",

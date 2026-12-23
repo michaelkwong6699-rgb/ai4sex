@@ -224,7 +224,7 @@ export function createSettings(db: DB) {
     async all() {
       const rows = await db.select().from(settings);
       const out: Record<string, unknown> = structuredClone(DEFAULT_SETTINGS);
-      for (const r of rows) out[r.key] = { ...(out[r.key] as object), ...(r.value as object) };
+      for (const r of rows) if (r.key in DEFAULT_SETTINGS) out[r.key] = { ...(out[r.key] as object), ...(r.value as object) };
       return out as SettingsShape;
     },
     async set<K extends SettingKey>(key: K, value: SettingsShape[K]) {

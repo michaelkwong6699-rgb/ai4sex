@@ -1,6 +1,6 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { bridgeSecret, captchaFromEnv, comingSoonFor, mailerFromEnv, connectDb, createCore, mediaStoreFromEnv, providersFromEnv, mediaProvidersFromEnv, mediaRouterFromEnv, mockPayments, mockCaptcha, nowPayments, seed } from "@ai4sex/core";
+import { bridgeSecret, createAttuneLink, captchaFromEnv, comingSoonFor, mailerFromEnv, connectDb, createCore, mediaStoreFromEnv, providersFromEnv, mediaProvidersFromEnv, mediaRouterFromEnv, mockPayments, mockCaptcha, nowPayments, seed } from "@ai4sex/core";
 import { createBot } from "@ai4sex/bot";
 import { buildApp } from "./app.js";
 
@@ -50,8 +50,11 @@ export async function createRuntime(opts: { here?: string } = {}) {
   }
 
   const envCaptcha = captchaFromEnv();
+  const sessionSecret = env.SESSION_SECRET ?? "dev-only-secret-change-me-dev-only-secret";
+  const attuneEnv = { secret: bridgeSecret(env), publicUrl: env.ATTUNE_PUBLIC_URL ?? "http://localhost:3100", internalUrl: env.ATTUNE_INTERNAL_URL ?? "http://localhost:3100" };
+  const attuneLink = createAttuneLink(db, { masterSecret: sessionSecret, production, env: attuneEnv });
   const app = await buildApp(core, {
-    sessionSecret: env.SESSION_SECRET ?? "dev-only-secret-change-me-dev-only-secret",
+    sessionSecret,
     production, paymentMode, nowpaymentsIpnSecret: env.NOWPAYMENTS_IPN_SECRET, mediaDir,
     staticDir, defaultCountry: env.DEFAULT_COUNTRY,
     telegramBotUsername: () => bot?.username, adminRequire2fa: env.ADMIN_REQUIRE_2FA ? env.ADMIN_REQUIRE_2FA === "true" : production,
@@ -59,7 +62,7 @@ export async function createRuntime(opts: { here?: string } = {}) {
     // 演示模式且没配 Turnstile:用模拟人机验证(勾选「我是真人」)
     captcha: demo && envCaptcha.name === "missing" ? mockCaptcha : envCaptcha,
     google: env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET ? { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET } : undefined,
-    attune: { secret: bridgeSecret(env), publicUrl: env.ATTUNE_PUBLIC_URL ?? "http://localhost:3100", internalUrl: env.ATTUNE_INTERNAL_URL ?? "http://localhost:3100" },
+    attune: attuneEnv,
     demo, behindVercel,
     mediaRemoteUrl: mediaStore.remote ? (name) => mediaStore.remoteUrl(name) : undefined,
   });
@@ -102,7 +105,14 @@ export async function createRuntime(opts: { here?: string } = {}) {
     /** 每小时:过期奖励积分、预扣自动确认、佣金释放、每月评级、对账 */
     hourly: guard("hourly", async () => {
       // 各步互不影响:一步出错,后面的照做
-      for (const step of [() => core.ledger.expireRewards(), () => core.attuneBridge.autoConfirm(), () => core.affiliate.releaseAll()])
+      // 叫醒知音嵌入版:它没人用时会休眠,醒来才会处理没退完的积分
+      const wakeAttune = async (): Promise<unknown> => {
+        if ((await core.settings.get("attune_embed")).engine !== "embedded") return null;
+        const { result } = await attuneLink.test();
+        if (result !== "ok") app.log.warn({ result }, "知音嵌入版连不上");
+        return result;
+      };
+      for (const step of [wakeAttune, () => core.ledger.expireRewards(), () => core.attuneBridge.autoConfirm(), () => core.affiliate.releaseAll()])
         await Promise.resolve().then(step).catch((e: unknown) => app.log.error(e));
       const now = new Date();
       const ov = await core.admin.affiliateOverview();

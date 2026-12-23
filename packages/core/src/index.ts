@@ -12,6 +12,7 @@ export * from "./canvas.js";
 export * from "./attune.js";
 export * from "./media-providers.js";
 export * from "./attune-bridge.js";
+export * from "./attune-link.js";
 export { seed } from "./seed.js";
 
 export * from "./media-router.js";

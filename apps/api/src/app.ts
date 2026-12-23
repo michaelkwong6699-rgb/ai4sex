@@ -10,7 +10,7 @@ import * as OTPAuth from "otpauth";
 import { and, eq, sql } from "drizzle-orm";
 import {
   mockCaptcha, missingCaptcha, type Captcha,
-  AffiliateError, AppError, AttuneError, CanvasError, LOCALES, schema, BridgeError, bridgeSecret, signToken, attuneLang, safeEqual, PAY_COINS, payoutAddressProblem, mapNowPaymentsStatus, normalizeLocale, verifyNowPaymentsSignature, type Core,
+  AffiliateError, AppError, AttuneError, CanvasError, LOCALES, schema, BridgeError, bridgeSecret, createAttuneLink, signToken, attuneLang, safeEqual, PAY_COINS, payoutAddressProblem, mapNowPaymentsStatus, normalizeLocale, verifyNowPaymentsSignature, type Core,
 } from "@ai4sex/core";
 
 export interface ApiConfig {
@@ -66,6 +66,7 @@ export async function buildApp(core: Core, cfg: ApiConfig) {
     genReqId: () => crypto.randomUUID(),
   });
   await app.register(cookie);
+  const attuneLink = createAttuneLink(core.db, { masterSecret: cfg.sessionSecret, production: cfg.production, env: cfg.attune ?? { secret: bridgeSecret(), publicUrl: "http://localhost:3100", internalUrl: "http://localhost:3100" } });
   // 限流:每个登录用户(没登录按真实 IP)每分钟 300 次。按用户计数,避免手机运营商共用 IP(CGNAT)时多个用户互相挤占。
   // 知音服务器的内部调用(带共享密钥)不限流。
   const rateKey = (req: FastifyRequest) => {
@@ -77,7 +78,7 @@ export async function buildApp(core: Core, cfg: ApiConfig) {
     const cf = cfg.behindVercel ? req.headers["x-real-ip"] : req.headers["cf-connecting-ip"];
     return "ip:" + (typeof cf === "string" && cf ? cf : req.ip);
   };
-  await app.register(rateLimit, { max: 300, timeWindow: "1 minute", keyGenerator: rateKey, allowList: (req) => req.url.startsWith("/internal/attune/") && !!cfg.attune && safeEqual(String(req.headers["x-attune-bridge"] ?? ""), cfg.attune.secret) });
+  await app.register(rateLimit, { max: 300, timeWindow: "1 minute", keyGenerator: rateKey, allowList: async (req) => req.url.startsWith("/internal/attune/") && safeEqual(String(req.headers["x-attune-bridge"] ?? ""), (await attuneLink.current()).secret) });
   // 文件名随机、内容不变:浏览器存 30 天;private = 中间的 CDN 不留副本
   const mediaCache = "private, max-age=2592000, immutable";
   if (cfg.mediaRemoteUrl) {
@@ -740,14 +741,13 @@ export async function buildApp(core: Core, cfg: ApiConfig) {
 
   // ================= 管理后台 API =================
   // ================= 知音嵌入版(完整知音作为独立服务,共用登录和积分)=================
-  const attuneCfg = cfg.attune ?? { secret: bridgeSecret(), publicUrl: "http://localhost:3100", internalUrl: "http://localhost:3100" };
-  const attunePublic = async () => ((await core.settings.get("attune_embed")).publicUrl || attuneCfg.publicUrl).replace(/\/$/, "");
+  const attunePublic = async () => ((await core.settings.get("attune_embed")).publicUrl || (await attuneLink.current()).publicUrl).replace(/\/$/, "");
   const safeTo = (to: unknown, dflt: string) => { const t = String(to ?? ""); return t.startsWith("/") && !t.startsWith("//") ? t.slice(0, 300) : dflt; };
   let liveCache: { at: number; rooms: unknown[]; ok: boolean } = { at: 0, rooms: [], ok: false };
   async function attuneLiveRooms() {
     if (Date.now() - liveCache.at < 5000) return liveCache;
     try {
-      const r = await fetch(`${attuneCfg.internalUrl}/api/bridge/live-rooms`, { headers: { "x-attune-bridge": attuneCfg.secret }, signal: AbortSignal.timeout(3000) });
+      const r = await attuneLink.request("/api/bridge/live-rooms", 3000);
       liveCache = { at: Date.now(), rooms: r.ok ? ((await r.json()) as { rooms: unknown[] }).rooms : [], ok: r.ok };
     } catch { liveCache = { at: Date.now(), rooms: [], ok: false }; }
     return liveCache;
@@ -758,7 +758,7 @@ export async function buildApp(core: Core, cfg: ApiConfig) {
     const u = await userSession(req);
     if (!u) return reply.redirect(`${cfg.webUrl ?? ""}/login?next=${encodeURIComponent(`/api/attune/sso?to=${encodeURIComponent(to)}`)}`);
     const a = await core.attuneBridge.access(u.id);
-    const token = signToken({ uid: u.id, role: "member", name: a.name, lang: attuneLang(u.locale) }, attuneCfg.secret);
+    const token = signToken({ uid: u.id, role: "member", name: a.name, lang: attuneLang(u.locale) }, (await attuneLink.current()).secret);
     return reply.redirect(`${await attunePublic()}/api/bridge/sso?t=${encodeURIComponent(token)}&to=${encodeURIComponent(to)}`);
   });
   // 前台:嵌入版状态、本人可用功能、正在直播的知音直播间
@@ -775,31 +775,31 @@ export async function buildApp(core: Core, cfg: ApiConfig) {
     };
   });
   // 知音 → 本站的内部接口(只认共享密钥)
-  const internal = (req: FastifyRequest) => {
-    if (!safeEqual(String(req.headers["x-attune-bridge"] ?? ""), attuneCfg.secret)) throw new AppError("FORBIDDEN", 403);
+  const internal = async (req: FastifyRequest) => {
+    if (!safeEqual(String(req.headers["x-attune-bridge"] ?? ""), (await attuneLink.current()).secret)) throw new AppError("FORBIDDEN", 403);
   };
   const bridgeErr = (e: unknown) => {
     if (e instanceof BridgeError) throw new AppError(e.code, e.status);
     throw e;
   };
-  app.get("/internal/attune/settings", async (req) => { internal(req); return core.attuneBridge.publicSettings(); });
+  app.get("/internal/attune/settings", async (req) => { await internal(req); return core.attuneBridge.publicSettings(); });
   app.get("/internal/attune/user/:uid", async (req) => {
-    internal(req);
+    await internal(req);
     const uid = z.string().uuid().parse((req.params as any).uid);
     const [a, b] = await Promise.all([core.attuneBridge.access(uid).catch(bridgeErr), core.attuneBridge.balance(uid)]);
     return { ...a, balance: b.total };
   });
   app.get("/internal/attune/balance/:uid", async (req) => {
-    internal(req);
+    await internal(req);
     return { balance: (await core.attuneBridge.balance(z.string().uuid().parse((req.params as any).uid))).total };
   });
   app.post("/internal/attune/ledger", async (req) => {
-    internal(req);
+    await internal(req);
     const b = z.object({ userId: z.string().uuid(), delta: z.number(), reason: z.string().max(40), ref: z.string().max(200).optional(), idem: z.string().max(200).nullable().optional() }).parse(req.body);
     return core.attuneBridge.ledgerOp(b).catch(bridgeErr);
   });
   app.post("/internal/attune/gift", async (req) => {
-    internal(req);
+    await internal(req);
     const b = z.object({ fromUserId: z.string().uuid(), toUserId: z.string().uuid().nullable(), credits: z.number().int().positive(), giftName: z.string().max(60), roomId: z.string().max(60), idem: z.string().min(8).max(100) }).parse(req.body);
     return core.attuneBridge.gift(b).catch(bridgeErr);
   });
@@ -1048,7 +1048,7 @@ export async function buildApp(core: Core, cfg: ApiConfig) {
   app.get("/admin-api/attune/sso", async (req, reply) => {
     const a = await AT(req);
     const to = safeTo((req.query as any).to, "/admin");
-    const token = signToken({ aid: a.id, role: "admin", name: a.email.split("@")[0], lang: "zh" }, attuneCfg.secret);
+    const token = signToken({ aid: a.id, role: "admin", name: a.email.split("@")[0], lang: "zh" }, (await attuneLink.current()).secret);
     await core.audit(a.id, "attune.embed_sso", { type: "attune", id: "embed" }, null, { to }, req.ip);
     return reply.redirect(`${await attunePublic()}/api/bridge/sso?t=${encodeURIComponent(token)}&to=${encodeURIComponent(to)}`);
   });
@@ -1056,8 +1056,21 @@ export async function buildApp(core: Core, cfg: ApiConfig) {
     await AT(req);
     liveCache.at = 0;
     const live = await attuneLiveRooms();
-    return { online: live.ok, liveRooms: live.rooms.length, publicUrl: await attunePublic(), internalUrl: attuneCfg.internalUrl, settings: await core.attuneBridge.cfg() };
+    return { online: live.ok, liveRooms: live.rooms.length, publicUrl: await attunePublic(), internalUrl: (await attuneLink.current()).internalUrl, settings: await core.attuneBridge.cfg() };
   });
+  // 连接设置(地址 + 共享密钥):密钥只写不读,只有超级管理员能改和测试
+  app.get("/admin-api/attune/link", async (req) => { await AT(req); return attuneLink.view(); });
+  app.put("/admin-api/attune/link", async (req) => {
+    const a = await requireAdmin([])(req);
+    const b = z.object({ internalUrl: z.string().trim().max(200), secret: z.string().trim().min(32).max(200).nullable().optional() }).parse(req.body);
+    const before = await attuneLink.view();
+    await attuneLink.save(b).catch(bridgeErr);
+    liveCache.at = 0;
+    const after = await attuneLink.view();
+    await core.audit(a.id, "attune.link_update", { type: "attune", id: "link" }, before, { ...after, secretChanged: b.secret !== undefined }, req.ip);
+    return after;
+  });
+  app.post("/admin-api/attune/link/test", async (req) => { await requireAdmin([])(req); return attuneLink.test(); });
   app.get("/admin-api/attune/overview", async (req) => { await AT(req); return { ...(await core.attune.overview()), render: await core.render.adminStats() }; });
   app.get("/admin-api/attune/hosts/:id/renders", async (req) => { await AT(req); return core.attune.renders((req.params as any).id); });
   app.post("/admin-api/attune/hosts/:id/rerender", async (req) => {
