@@ -212,7 +212,7 @@ export default function ChatPage({ params }: { params: Promise<{ slug: string }>
           <div className="text-xs text-white/50">{char?.tagline}</div>
         </div>
         <div className="ms-auto text-end text-xs text-white/50">
-          {t("cost_chat", { n: media?.chatPrice ?? 1 })}<br />{t("cost_photo", { n: minPhoto })}
+          {t("cost_chat", { n: media?.chatPrice ?? 1 })}<br />{t("cost_photo", { n: pm?.credits ?? minPhoto })}
         </div>
       </div>
       {memory?.intimacy?.enabled && char && <IntimacyBar it={memory.intimacy} locale={locale} days={memory.retentionDays} />}
