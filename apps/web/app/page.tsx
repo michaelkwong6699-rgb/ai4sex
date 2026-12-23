@@ -83,11 +83,11 @@ export default function Home() {
         <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
           {shown.map((c) => (
             <Link key={c.id} href={`/chat/${c.slug}`} className="card group relative overflow-hidden" data-testid={`char-${c.slug}`}>
-              <div className="aspect-[3/4] overflow-hidden bg-white/5">
+              <div className="relative aspect-[3/4] overflow-hidden bg-white/5">
                 {c.avatarUrl && <img src={c.avatarUrl} alt={c.name} className="h-full w-full object-cover transition group-hover:scale-105" />}
+                {memBadge(c.slug)}
               </div>
               {c.featured && <span className="absolute start-2 top-2 rounded-full bg-rose-500 px-2 py-0.5 text-xs font-semibold">🔥 {t("badge_hot")}</span>}
-              {memBadge(c.slug)}
               <div className="p-3">
                 <div className="font-semibold">{c.name}{c.age ? <span className="ms-2 inline-block text-sm font-normal text-white/50">{t("age_n", { n: c.age })}</span> : null}</div>
                 <div className="line-clamp-2 text-xs text-white/60">{c.tagline}</div>
