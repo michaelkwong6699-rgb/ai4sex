@@ -84,6 +84,12 @@ describe("网站 API", () => {
     expect(r.statusCode).toBe(400);
     r = await app.inject({ method: "POST", url: `/admin-api/users/${uid}/credits`, payload: { delta: 50, bucket: "purchased", reason: "客服补偿", requestId: "adj-0000001" }, cookies: aj });
     expect(r.json().balance.purchased).toBe(150);
+    // 扣得比余额多:说清楚还有多少,一分不动;数量是 0 也不行
+    for (const [bucket, available] of [["purchased", 150], ["reward", r.json().balance.reward]] as const) {
+      const over = await app.inject({ method: "POST", url: `/admin-api/users/${uid}/credits`, payload: { delta: -99999, bucket, reason: "测试扣减", requestId: `adj-over-${bucket}` }, cookies: aj });
+      expect([over.statusCode, over.json()]).toEqual([400, { error: "LEDGER_NEGATIVE_BALANCE", available }]);
+    }
+    expect((await app.inject({ method: "POST", url: `/admin-api/users/${uid}/credits`, payload: { delta: 0, bucket: "purchased", reason: "测试扣减", requestId: "adj-zero-01" }, cookies: aj })).statusCode).toBe(400);
     r = await app.inject({ method: "POST", url: "/admin-api/announcements", payload: { type: "maintenance", title: { en: "Maintenance tonight" }, body: { en: "02:00-03:00 UTC" }, placements: ["web_banner", "telegram"] }, cookies: aj });
     expect(r.statusCode).toBe(200);
     const pub = await app.inject({ method: "GET", url: "/api/announcements?placement=web_banner&locale=en" });

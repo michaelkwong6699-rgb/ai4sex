@@ -887,7 +887,7 @@ export async function buildApp(core: Core, cfg: ApiConfig) {
   });
   app.post("/admin-api/users/:id/credits", async (req) => {
     const a = await requireAdmin(["finance"])(req);
-    const body = z.object({ delta: z.number().int(), bucket: z.enum(["purchased", "reward"]), reason: z.string().min(2), requestId: z.string().min(8) }).parse(req.body);
+    const body = z.object({ delta: z.number().int().refine((n) => n !== 0), bucket: z.enum(["purchased", "reward"]), reason: z.string().min(2), requestId: z.string().min(8) }).parse(req.body);
     return { balance: await core.admin.adjustCredits(a.id, (req.params as any).id, body.delta, body.bucket, body.reason, `admin:${body.requestId}`, req.ip) };
   });
   app.get("/admin-api/orders", async (req) => {

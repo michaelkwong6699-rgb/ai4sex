@@ -1,28 +1,20 @@
 "use client";
 import { use, useEffect, useState } from "react";
-import { api, dt, errText, rid, usd } from "@/lib/api";
+import { api, dt, errText, usd } from "@/lib/api";
 import { PageTitle } from "@/components/Layout";
+import { AdjustCredits } from "@/components/AdjustCredits";
 
 const TYPE_CN: Record<string, string> = { topup: "充值到账", hold: "预扣", confirm: "确认扣费", refund: "失败退还", admin_adjust: "人工调账", reward_grant: "发放赠送", reward_expire: "赠送过期" };
 
 export default function UserDetail({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const [d, setD] = useState<any>(null);
-  const [adj, setAdj] = useState({ delta: "", bucket: "purchased", reason: "" });
   const [msg, setMsg] = useState("");
   const load = () => api(`/users/${id}`).then(setD);
   useEffect(() => { load(); }, [id]);
   if (!d) return null;
   const u = d.user;
 
-  async function adjust() {
-    setMsg("");
-    try {
-      if (!confirm(`确认给该用户${Number(adj.delta) > 0 ? "增加" : "扣减"} ${Math.abs(Number(adj.delta))} 积分?`)) return;
-      await api(`/users/${id}/credits`, { body: { delta: Number(adj.delta), bucket: adj.bucket, reason: adj.reason, requestId: rid() } });
-      setAdj({ delta: "", bucket: "purchased", reason: "" }); setMsg("已调账"); load();
-    } catch (e) { setMsg(errText(e)); }
-  }
   async function resetMemory(c: any) {
     const reason = prompt(`清零该用户和「${c.name}」的互动记忆?双方都会看不到以前的聊天,感情从零开始。\n请填写原因(写入操作日志):`);
     if (!reason) return;
@@ -39,6 +31,7 @@ export default function UserDetail({ params }: { params: Promise<{ id: string }>
     <div className="space-y-4">
       <PageTitle title={u.email ?? `@${u.telegramUsername ?? u.displayName}`} sub={`ID ${u.id}`}
         right={<button className={u.status === "active" ? "btn-danger" : "btn-dark"} onClick={toggleBan}>{u.status === "active" ? "封禁" : "解封"}</button>} />
+      {msg && <p role="status" className="text-sm">{msg}</p>}
       <div className="grid gap-4 lg:grid-cols-3">
         <div className="panel space-y-1 p-4 text-sm">
           <h2 className="mb-2 font-semibold">基本资料</h2>
@@ -54,16 +47,7 @@ export default function UserDetail({ params }: { params: Promise<{ id: string }>
           <div className="mb-3 text-2xl font-bold">{d.balance.total}</div>
           <div>购买 {d.balance.purchased} · 赠送 {d.balance.reward}</div>
         </div>
-        <div className="panel space-y-2 p-4 text-sm">
-          <h2 className="font-semibold">人工调账(写入操作日志)</h2>
-          <div className="flex gap-2">
-            <input className="field" placeholder="数量,负数为扣减" value={adj.delta} onChange={(e) => setAdj({ ...adj, delta: e.target.value })} />
-            <select className="field" value={adj.bucket} onChange={(e) => setAdj({ ...adj, bucket: e.target.value })}><option value="purchased">购买积分</option><option value="reward">赠送积分</option></select>
-          </div>
-          <input className="field" placeholder="原因(必填),如:客服补偿 工单#123" value={adj.reason} onChange={(e) => setAdj({ ...adj, reason: e.target.value })} />
-          <button className="btn-dark" disabled={!adj.delta || !adj.reason} onClick={adjust}>提交</button>
-          {msg && <p className="text-sm">{msg}</p>}
-        </div>
+        <AdjustCredits userId={id} balance={d.balance} onDone={load} />
       </div>
       <div className="panel overflow-x-auto">
         <h2 className="p-4 pb-0 font-semibold">积分流水(最近 100 条)</h2>

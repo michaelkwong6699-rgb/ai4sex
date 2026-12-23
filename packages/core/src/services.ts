@@ -1458,7 +1458,10 @@ export function createCore(deps: CoreDeps) {
 
     async adjustCredits(adminId: string, userId: string, delta: number, bucket: "purchased" | "reward", reason: string, requestId: string, ip?: string) {
       const before = await ledger.balance(userId);
-      await ledger.adminAdjust(userId, delta, bucket, requestId, reason, adminId, (await settings.get("credits")).adminGrantValidDays);
+      await ledger.adminAdjust(userId, delta, bucket, requestId, reason, adminId, (await settings.get("credits")).adminGrantValidDays).catch((e) => {
+        if ((e as Error).message === "LEDGER_NEGATIVE_BALANCE") throw new AppError("LEDGER_NEGATIVE_BALANCE", 400, { available: before[bucket] }); // 扣得比余额多
+        throw e;
+      });
       const after = await ledger.balance(userId);
       await audit(adminId, "user.adjust_credits", { type: "user", id: userId }, before, { ...after, delta, bucket, reason }, ip);
       return after;
