@@ -15,6 +15,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="en" suppressHydrationWarning>
       <body className="antialiased">
         <AppProvider><Shell>{children}</Shell></AppProvider>
+        <script src="https://support-hub-black-ten.vercel.app/widget.js" data-site="ai4sex" defer></script>
       </body>
     </html>
   );
